@@ -146,10 +146,12 @@ class InventoryServiceTest(InvenTreeTestCase):
 
     def test_order_multiples(self):
         self.assertEqual(service.order_multiples(), {})
+        self.assertEqual(service.parts_with_suppliers(), set())
         self.add_supplier_part(pack_quantity="25", multiple=4)
         # Only the default supplier part is used
         self.add_supplier_part(sku="OTHER", pack_quantity="7")
         self.assertEqual(service.order_multiples(), {self.part.pk: 100})
+        self.assertEqual(service.parts_with_suppliers(), {self.part.pk})
 
     def test_order_multiple_units(self):
         wire = Part.objects.create(name="Wire", description="Test part", units="m")

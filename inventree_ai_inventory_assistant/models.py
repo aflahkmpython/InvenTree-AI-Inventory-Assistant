@@ -30,6 +30,10 @@ class InventoryAnalysisResult(models.Model):
     record of the run, and parts can still be deleted while this plugin is disabled.
     """
 
+    class Action(models.TextChoices):
+        PURCHASE = "purchase", "Purchase"
+        BUILD = "build", "Build"
+
     id = models.BigAutoField(primary_key=True)
     run = models.ForeignKey(InventoryAnalysisRun, on_delete=models.CASCADE, related_name="results")
     part_id = models.PositiveBigIntegerField()
@@ -55,6 +59,10 @@ class InventoryAnalysisResult(models.Model):
     # Also null if the part has no recorded usage
     order_by_date = models.DateField(null=True)
     needs_ordering = models.BooleanField(null=True)
+    # Null for runs made before version 0.3.1
+    needs_building = models.BooleanField(null=True)
+    # Also null if nothing is needed, or if the part can be neither purchased nor built
+    recommended_action = models.CharField(max_length=16, choices=Action.choices, null=True)
 
     class Meta:
         constraints = [

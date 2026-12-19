@@ -35,8 +35,10 @@ class InventoryAnalysisResultAdmin(ReadOnlyAdmin):
         "low_stock",
         "stockout_risk",
         "needs_ordering",
+        "needs_building",
+        "recommended_action",
         "recommended_order_quantity",
         "order_by_date",
     )
-    list_filter = ("needs_ordering", "low_stock", "stockout_risk")
+    list_filter = ("needs_ordering", "needs_building", "recommended_action", "low_stock", "stockout_risk")
     search_fields = ("part_name", "part_ipn")

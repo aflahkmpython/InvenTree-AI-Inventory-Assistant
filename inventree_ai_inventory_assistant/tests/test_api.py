@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from audit.models import AuditLogEntry
 from common.models import NotificationMessage
+from build.models import Build
 from company.models import Company, SupplierPart
 from InvenTree.helpers import current_date
 from order.models import PurchaseOrder, PurchaseOrderLineItem
@@ -75,6 +76,7 @@ class PluginAPITest(PluginTestCase):
                 "low_stock": 1,
                 "stockout_risk": 1,
                 "needs_ordering": 2,
+                "needs_building": 0,
                 "usage_recorded": True,
             },
         )
@@ -157,6 +159,69 @@ class PluginAPITest(PluginTestCase):
         self.assertEqual(list(self.results(run, needs_ordering="true", low_stock="true")), ["Idle"])
         self.get(f"{RUNS}{run['id']}/results/", {"needs_ordering": "maybe"}, expected_code=400)
 
+    def add_supplier_part(self, part, **kwargs):
+        supplier, _ = Company.objects.get_or_create(name="Supplier", is_supplier=True)
+        return SupplierPart.objects.create(part=part, supplier=supplier, SKU=part.name, **kwargs)
+
+    def check_action(self, action, ordering, building, quantity=6, supplier=False, stock=4, **flags):
+        """Check the recommendation for a part with a minimum stock of 10."""
+        part = self.add_part("Subject", stock=stock, minimum_stock=10, **flags)
+        if supplier:
+            self.add_supplier_part(part, pack_quantity="25")
+        run = self.post(RUNS, {}).data
+        result = self.results(run)["Subject"]
+        self.assertEqual(result["recommended_action"], action)
+        self.assertIs(result["needs_ordering"], ordering)
+        self.assertIs(result["needs_building"], building)
+        self.assertEqual(float(result["recommended_order_quantity"]), quantity)
+        # 'Busy' and 'Idle' also need ordering
+        self.assertEqual(run["summary"]["needs_ordering"], 2 + ordering)
+        self.assertEqual(run["summary"]["needs_building"], int(building))
+
+    def test_purchase_only(self):
+        self.check_action("purchase", True, False, purchaseable=True, assembly=False)
+
+    def test_assembly_only(self):
+        self.check_action("build", False, True, purchaseable=False, assembly=True)
+
+    def test_purchase_and_assembly_with_supplier(self):
+        # Rounded up to a pack
+        self.check_action("purchase", True, False, 25, supplier=True, purchaseable=True, assembly=True)
+
+    def test_purchase_and_assembly_without_supplier(self):
+        self.check_action("build", False, True, purchaseable=True, assembly=True)
+
+    def test_neither_purchase_nor_assembly(self):
+        self.check_action(None, False, False, purchaseable=False, assembly=False)
+
+    def test_nothing_needed(self):
+        for flags in ({"purchaseable": True}, {"purchaseable": False, "assembly": True}):
+            with self.subTest(**flags):
+                self.check_action(None, False, False, 0, stock=50, **flags)
+                Part.objects.filter(name="Subject").update(active=False, name="Done")
+
+    def test_action_before_it_is_due(self):
+        # 1 per day, with 35 to use before reaching the minimum: not due for 21 days
+        self.add_part("Later", stock=135, used=90, minimum_stock=10, purchaseable=False, assembly=True)
+        run = self.post(RUNS, {}).data
+        later = self.results(run)["Later"]
+        self.assertEqual(later["recommended_action"], "build")
+        self.assertFalse(later["needs_building"])
+        self.assertEqual(later["order_by_date"], str(current_date() + timedelta(days=21)))
+        self.assertEqual(run["summary"]["needs_building"], 0)
+
+    def test_recommended_action_filter(self):
+        self.add_part("Board", stock=1, purchaseable=False, assembly=True)
+        run = self.post(RUNS, {}).data
+        # Parts to order, then parts to build, then the rest
+        self.assertEqual(list(self.results(run)), ["Busy", "Idle", "Board", "Plenty"])
+        self.assertEqual(list(self.results(run, recommended_action="purchase")), ["Busy", "Idle"])
+        self.assertEqual(list(self.results(run, recommended_action="build")), ["Board"])
+        self.assertEqual(list(self.results(run, needs_ordering="true")), ["Busy", "Idle"])
+        self.get(f"{RUNS}{run['id']}/results/", {"recommended_action": "steal"}, expected_code=400)
+        # Nothing is ordered or built
+        self.assertFalse(PurchaseOrder.objects.exists() or Build.objects.exists())
+
     def test_needs_ordering_is_first(self):
         # Runs out after 'Plenty' would with this lead time, but is already below its minimum
         self.add_part("Slow", stock=300, used=1, minimum_stock=1000)
@@ -210,6 +275,9 @@ class PluginAPITest(PluginTestCase):
         self.assertIsNone(self.results(run)["Busy"]["consumed"])
         self.assertIsNone(self.results(run)["Busy"]["stockout_risk"])
         self.assertIsNone(run["summary"]["needs_ordering"])
+        self.assertIsNone(run["summary"]["needs_building"])
+        self.assertIsNone(self.results(run)["Busy"]["needs_building"])
+        self.assertIsNone(self.results(run)["Busy"]["recommended_action"])
         self.assertIsNone(self.results(run)["Busy"]["needs_ordering"])
         self.assertIsNone(self.results(run)["Busy"]["recommended_order_quantity"])
         self.assertEqual(self.results(run)["Busy"]["lead_time_days"], 14)
