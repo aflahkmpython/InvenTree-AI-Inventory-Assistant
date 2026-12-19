@@ -2,7 +2,7 @@
 
 Requires InvenTree 1.7.7 or later, with plugins enabled (`INVENTREE_PLUGINS_ENABLED=True`). The plugin is tested against 1.7.7; later versions have not been tested.
 
-1. Install the plugin into the InvenTree Python environment. Use `pip install -e .` from a copy of this repository, or add it to the InvenTree `plugins.txt` file.
+1. Install the plugin into the InvenTree Python environment, with `pip install inventree-ai-inventory-assistant` or [from InvenTree](../README.md#install). To install a copy of this repository instead, use `pip install -e .`.
 2. As an administrator, turn on **Enable app integration** and **Enable URL integration** in the InvenTree plugin settings.
 3. Activate **AI Inventory Assistant** in the list of plugins.
 4. Create the database tables with `invoke migrate`. The plugin must already be active, otherwise its migrations are skipped.

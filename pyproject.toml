@@ -8,6 +8,19 @@ requires-python = ">=3.11"
 description = "Low stock analysis, stockout forecasting and purchasing reports for InvenTree"
 readme = "README.md"
 license = {text = "MIT"}
+authors = [{name = "Aflah KM"}]
+keywords = ["inventree", "inventree-plugin", "inventory", "forecasting"]
+classifiers = [
+    "Framework :: Django",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+]
+[project.urls]
+Homepage = "https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant"
+Source = "https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant"
+Issues = "https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/issues"
+Changelog = "https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/blob/main/CHANGELOG.md"
 [project.entry-points.inventree_plugins]
 ai_inventory_assistant = "inventree_ai_inventory_assistant.plugin:AIInventoryAssistantPlugin"
 [tool.setuptools.packages.find]
