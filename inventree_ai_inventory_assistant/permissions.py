@@ -2,7 +2,7 @@ from InvenTree.permissions import IsAuthenticatedOrReadScope, OASTokenMixin, map
 from rest_framework.permissions import BasePermission
 
 from . import models
-from .inventory_service import can_view_inventory
+from .inventory_service import can_view_inventory, can_view_purchasing
 
 # Any authenticated user. OAuth2 tokens also require the general read scope.
 AuthenticatedInventoryPermission = IsAuthenticatedOrReadScope
@@ -19,6 +19,16 @@ class InventoryAnalysisPermission(OASTokenMixin, BasePermission):
 
     def get_required_alternate_scopes(self, request, view):
         return map_scope(roles=["part", "stock"], override_all_actions="view")
+
+
+class SupplierPermission(OASTokenMixin, BasePermission):
+    """Requires permission to view purchase orders, as InvenTree does for supplier prices."""
+
+    def has_permission(self, request, view):
+        return can_view_purchasing(request.user)
+
+    def get_required_alternate_scopes(self, request, view):
+        return map_scope(roles=["purchase_order"], override_all_actions="view")
 
 
 def analysis_runs_for_user(user):

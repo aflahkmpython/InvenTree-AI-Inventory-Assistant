@@ -10,6 +10,7 @@ from inventree_ai_inventory_assistant.forecasting import (
     observation_days,
     recommend_order,
     replenishment_action,
+    round_up_to_multiple,
     simple_average,
     weighted_average,
 )
@@ -91,7 +92,7 @@ class AverageTest(TestCase):
 class ReorderTest(TestCase):
     TODAY = date(2026, 1, 31)
 
-    def reorder(self, in_stock, daily, incoming=0, minimum=10, lead=14, horizon=30, multiple=1):
+    def reorder(self, in_stock, daily, incoming=0, minimum=10, lead=14, horizon=30):
         return recommend_order(
             in_stock=Decimal(in_stock),
             incoming=Decimal(incoming),
@@ -99,17 +100,16 @@ class ReorderTest(TestCase):
             daily=Decimal(daily),
             lead_time_days=lead,
             horizon_days=horizon,
-            order_multiple=Decimal(multiple),
             today=self.TODAY,
         )
 
     def days_until_order(self, *args, **kwargs):
         return (self.reorder(*args, **kwargs).order_by_date - self.TODAY).days
 
-    def test_recommended_quantity(self):
+    def test_required_quantity(self):
         # 2 per day for 14 + 30 days, plus a minimum of 10, less 50 in stock and 8 incoming
         result = self.reorder(50, 2, incoming=8)
-        self.assertEqual(result.recommended_quantity, 88 + 10 - 50 - 8)
+        self.assertEqual(result.required_quantity, 88 + 10 - 50 - 8)
 
     def test_order_by_date(self):
         # 40 can be used before reaching the minimum, which lasts 20 days
@@ -133,13 +133,13 @@ class ReorderTest(TestCase):
 
     def test_no_usage(self):
         result = self.reorder(50, 0)
-        self.assertEqual(result.recommended_quantity, 0)
+        self.assertEqual(result.required_quantity, 0)
         self.assertIsNone(result.order_by_date)
         self.assertFalse(result.is_due)
 
     def test_no_usage_below_minimum(self):
         result = self.reorder(4, 0)
-        self.assertEqual(result.recommended_quantity, 6)
+        self.assertEqual(result.required_quantity, 6)
         self.assertIsNone(result.order_by_date)
         self.assertTrue(result.is_due)
 
@@ -147,30 +147,29 @@ class ReorderTest(TestCase):
         self.assertTrue(self.reorder(5, 2).is_due)
         for incoming in (93, 500):
             result = self.reorder(5, 2, incoming=incoming)
-            self.assertEqual(result.recommended_quantity, 0)
+            self.assertEqual(result.required_quantity, 0)
             self.assertGreater(result.order_by_date, self.TODAY)
             self.assertFalse(result.is_due)
 
-    def test_order_multiple(self):
+    def test_round_up_to_multiple(self):
         for multiple, expected in [(1, 48), (25, 50), (48, 48), (100, 100), ("0.5", 48), ("30.48", "60.96")]:
             with self.subTest(multiple=multiple):
-                result = self.reorder(50, 2, multiple=multiple)
-                self.assertEqual(result.recommended_quantity, Decimal(expected))
+                self.assertEqual(round_up_to_multiple(Decimal(48), Decimal(multiple)), Decimal(expected))
 
         # Nothing is ordered if nothing is required
-        self.assertEqual(self.reorder(500, 2, multiple=100).recommended_quantity, 0)
+        self.assertEqual(round_up_to_multiple(Decimal(0), Decimal(100)), 0)
 
     def test_division_error_does_not_add_a_pack(self):
         # 2/3 per day for 3 days is slightly more than 2, as a Decimal
         daily = Decimal(2) / 3
         result = self.reorder(0, daily, minimum=0, lead=1, horizon=2)
-        self.assertEqual(result.recommended_quantity, 2)
+        self.assertEqual(result.required_quantity, 2)
         self.assertEqual(self.days_until_order(2, daily, minimum=0, lead=0), 3)
 
     def test_tiny_usage(self):
         result = self.reorder(50, "0.0000001")
         self.assertEqual(result.order_by_date, self.TODAY + timedelta(days=MAXIMUM_STOCKOUT_DAYS - 14))
-        self.assertEqual(result.recommended_quantity, 0)
+        self.assertEqual(result.required_quantity, 0)
 
 
 class ReplenishmentActionTest(TestCase):

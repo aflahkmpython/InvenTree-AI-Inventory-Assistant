@@ -10,7 +10,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install build
       - run: python -m compileall inventree_ai_inventory_assistant
-      - run: python -m unittest inventree_ai_inventory_assistant.tests.test_forecasting
+      - run: python -m unittest inventree_ai_inventory_assistant.tests.test_forecasting inventree_ai_inventory_assistant.tests.test_suppliers
       - run: python -m build
 
   test:

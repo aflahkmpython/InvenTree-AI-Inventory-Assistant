@@ -34,6 +34,11 @@ class InventoryAnalysisResult(models.Model):
         PURCHASE = "purchase", "Purchase"
         BUILD = "build", "Build"
 
+    class PriceSource(models.TextChoices):
+        PRICE_BREAK = "price_break", "Price break"
+        LAST_PURCHASE = "last_purchase", "Last purchase"
+        DEFAULT_SUPPLIER = "default_supplier", "Default supplier"
+
     id = models.BigAutoField(primary_key=True)
     run = models.ForeignKey(InventoryAnalysisRun, on_delete=models.CASCADE, related_name="results")
     part_id = models.PositiveBigIntegerField()
@@ -65,6 +70,18 @@ class InventoryAnalysisResult(models.Model):
     needs_building = models.BooleanField(null=True)
     # Also null if nothing is needed, or if the part can be neither purchased nor built
     recommended_action = models.CharField(max_length=16, choices=Action.choices, null=True)
+
+    # The fields below are null unless a supplier is suggested. They are only shown to users
+    # who may view purchase orders: see ResultSerializer.SUPPLIER_FIELDS
+    suggested_supplier_id = models.PositiveBigIntegerField(null=True)
+    suggested_supplier_name = models.CharField(max_length=255, null=True)
+    suggested_supplier_part_sku = models.CharField(max_length=255, null=True)
+    price_source = models.CharField(max_length=16, choices=PriceSource.choices, null=True)
+    # Also null if the price is not known. The unit price is for one unit of the part, not a pack
+    unit_price = models.DecimalField(max_digits=25, decimal_places=6, null=True)
+    total_price = models.DecimalField(max_digits=25, decimal_places=6, null=True)
+    currency = models.CharField(max_length=3, null=True)
+    currency_conversion_failed = models.BooleanField(null=True)
 
     class Meta:
         constraints = [

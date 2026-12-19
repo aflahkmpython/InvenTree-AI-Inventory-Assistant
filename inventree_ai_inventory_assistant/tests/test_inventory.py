@@ -1,14 +1,17 @@
 """Tests for reading stock levels and usage, against real InvenTree stock operations."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.utils import timezone
 
+from djmoney.contrib.exchange.models import ExchangeBackend, Rate
+from djmoney.money import Money
+
 from audit.models import AuditLogEntry
 from build.models import Build, BuildItem
 from build.status_codes import BuildStatus
-from company.models import Company, SupplierPart
+from company.models import Company, SupplierPart, SupplierPriceBreak
 from InvenTree.unit_test import InvenTreeTestCase
 from order.models import PurchaseOrder, PurchaseOrderLineItem
 from order.status_codes import PurchaseOrderStatus
@@ -16,6 +19,7 @@ from part.models import BomItem, Part
 from stock.models import StockItem, StockLocation
 
 from .. import inventory_service as service
+from ..suppliers import Price, Quote
 
 
 class InventoryServiceTest(InvenTreeTestCase):
@@ -175,19 +179,81 @@ class InventoryServiceTest(InvenTreeTestCase):
         self.assertEqual(totals, {board.pk: 27, template.pk: 27})
         self.assertEqual(template.quantity_being_built, 27)
 
-    def test_order_multiples(self):
-        self.assertEqual(service.order_multiples(), {})
+    def offers(self, part=None):
+        return service.supplier_offers().get((part or self.part).pk, [])
+
+    def test_supplier_offers(self):
+        self.assertEqual(service.supplier_offers(), {})
         self.assertEqual(service.parts_with_suppliers(), set())
-        self.add_supplier_part(pack_quantity="25", multiple=4)
-        # Only the default supplier part is used
-        self.add_supplier_part(sku="OTHER", pack_quantity="7")
-        self.assertEqual(service.order_multiples(), {self.part.pk: 100})
+        first = self.add_supplier_part(pack_quantity="25", multiple=4, base_cost=3)
+        SupplierPriceBreak.objects.create(part=first, quantity=1, price=Money(5, "EUR"))
+        second = self.add_supplier_part(sku="OTHER")
+
+        offers = self.offers()
+        self.assertEqual([offer.sku for offer in offers], ["SKU", "OTHER"])
+        self.assertEqual(offers[0].supplier_id, first.supplier_id)
+        self.assertEqual(offers[0].supplier_name, "Supplier")
+        self.assertEqual((offers[0].pack_quantity, offers[0].multiple, offers[0].base_cost), (25, 4, 3))
+        self.assertEqual(offers[0].price_breaks, ((1, Price(Decimal(5), "EUR")),))
+        self.assertEqual(offers[0].order_quantity(Decimal(1)), 100)
+        self.assertEqual([offer.is_default for offer in offers], [True, False])
+        self.assertEqual(offers[1].price_breaks, ())
         self.assertEqual(service.parts_with_suppliers(), {self.part.pk})
 
-    def test_order_multiple_units(self):
+        # Inactive supplier parts, and the parts of inactive suppliers, are ignored
+        SupplierPart.objects.filter(pk=second.pk).update(active=False)
+        self.assertEqual([offer.sku for offer in self.offers()], ["SKU"])
+        Company.objects.filter(pk=first.supplier_id).update(active=False)
+        self.assertEqual(self.offers(), [])
+
+    def test_pack_quantity_units(self):
         wire = Part.objects.create(name="Wire", description="Test part", units="m")
         self.add_supplier_part(part=wire, pack_quantity="100 ft")
-        self.assertAlmostEqual(service.order_multiples()[wire.pk], Decimal("30.48"))
+        self.assertAlmostEqual(self.offers(wire)[0].pack_quantity, Decimal("30.48"))
+
+    def test_total_price_matches_inventree(self):
+        part = self.add_supplier_part(pack_quantity="10", multiple=3, base_cost=7)
+        for quantity, price in [(5, 9), (10, 8), (50, 6)]:
+            SupplierPriceBreak.objects.create(part=part, quantity=quantity, price=Money(price, "USD"))
+        for required in (1, 60, 61, 100, 480, 2000):
+            with self.subTest(required=required):
+                offer = self.offers()[0]
+                packs = offer.packs(Decimal(required))
+                quote = Quote.create(offer, offer.break_price(packs), Decimal(required))
+                self.assertEqual(quote.total_price, part.get_price(int(packs), currency="USD"))
+
+    def test_last_purchase(self):
+        part = self.add_supplier_part()
+        today = date(2026, 1, 31)
+        for number, (status, days_ago, price) in enumerate([
+            (PurchaseOrderStatus.COMPLETE, 10, 4),
+            # The most recently completed, although not the most recently created
+            (PurchaseOrderStatus.COMPLETE, 5, 3),
+            (PurchaseOrderStatus.COMPLETE, 20, 2),
+            (PurchaseOrderStatus.COMPLETE, None, 8),
+            # There is no price, or the order was not completed
+            (PurchaseOrderStatus.COMPLETE, 1, None),
+            (PurchaseOrderStatus.PLACED, 1, 1),
+            (PurchaseOrderStatus.CANCELLED, 1, 1),
+        ]):
+            order = PurchaseOrder.objects.create(supplier=part.supplier, reference=f"PO-{9000 + number}")
+            PurchaseOrderLineItem.objects.create(
+                order=order, part=part, quantity=1, purchase_price=None if price is None else Money(price, "EUR")
+            )
+            PurchaseOrder.objects.filter(pk=order.pk).update(
+                status=status.value,
+                complete_date=None if days_ago is None else today - timedelta(days=days_ago),
+            )
+        self.assertEqual(self.offers()[0].last_purchase, Price(Decimal(3), "EUR"))
+
+    def test_exchange_rates(self):
+        get_rate = service.exchange_rates("USD")
+        self.assertEqual(get_rate("USD"), 1)
+        self.assertIsNone(get_rate("EUR"))
+
+        backend = ExchangeBackend.objects.create(name="InvenTreeExchange", base_currency="USD")
+        Rate.objects.create(currency="EUR", value=Decimal("0.5"), backend=backend)
+        self.assertEqual(service.exchange_rates("USD")("EUR"), 2)
 
     def test_stock_by_part(self):
         self.add_stock(self.part, 11)
@@ -217,6 +283,13 @@ class InventoryServiceTest(InvenTreeTestCase):
 
 class InventoryPermissionTest(InvenTreeTestCase):
     roles = ["part.view"]
+
+    def test_purchase_order_role_required(self):
+        self.assertFalse(service.can_view_purchasing(self.user))
+        self.assertFalse(service.can_view_purchasing(None))
+        self.assignRole("purchase_order.view")
+        user = type(self.user).objects.get(pk=self.user.pk)
+        self.assertTrue(service.can_view_purchasing(user))
 
     def test_stock_role_required(self):
         self.assertFalse(service.can_view_inventory(self.user))
