@@ -39,6 +39,9 @@ class InventoryAnalysisResult(models.Model):
     in_stock = models.DecimalField(max_digits=25, decimal_places=6)
     minimum_stock = models.DecimalField(max_digits=25, decimal_places=6)
     low_stock = models.BooleanField(default=False)
+    # Null for runs made before version 0.3.0
+    incoming_quantity = models.DecimalField(max_digits=25, decimal_places=6, null=True)
+    lead_time_days = models.PositiveIntegerField(null=True)
 
     # The fields below are null if forecasting was disabled for the run
     consumed = models.DecimalField(max_digits=25, decimal_places=6, null=True)
@@ -48,6 +51,10 @@ class InventoryAnalysisResult(models.Model):
     # Also null if the part has no recorded usage
     days_until_stockout = models.PositiveIntegerField(null=True)
     stockout_risk = models.BooleanField(null=True)
+    recommended_order_quantity = models.DecimalField(max_digits=25, decimal_places=6, null=True)
+    # Also null if the part has no recorded usage
+    order_by_date = models.DateField(null=True)
+    needs_ordering = models.BooleanField(null=True)
 
     class Meta:
         constraints = [

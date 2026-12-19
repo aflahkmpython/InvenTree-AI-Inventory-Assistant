@@ -28,6 +28,15 @@ class InventoryAnalysisRunAdmin(ReadOnlyAdmin):
 
 @admin.register(models.InventoryAnalysisResult)
 class InventoryAnalysisResultAdmin(ReadOnlyAdmin):
-    list_display = ("part_name", "run_id", "in_stock", "low_stock", "stockout_risk")
-    list_filter = ("low_stock", "stockout_risk")
+    list_display = (
+        "part_name",
+        "run_id",
+        "in_stock",
+        "low_stock",
+        "stockout_risk",
+        "needs_ordering",
+        "recommended_order_quantity",
+        "order_by_date",
+    )
+    list_filter = ("needs_ordering", "low_stock", "stockout_risk")
     search_fields = ("part_name", "part_ipn")

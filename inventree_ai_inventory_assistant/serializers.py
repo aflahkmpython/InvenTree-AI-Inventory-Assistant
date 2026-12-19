@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from . import models
+from .forecasting import FORECAST_METHODS
 from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
 
 
@@ -28,6 +29,8 @@ class RunRequestSerializer(serializers.Serializer):
     minimum_stock_threshold = serializers.IntegerField(
         min_value=0, max_value=MAX_STOCK_THRESHOLD, required=False
     )
+    lead_time_days = serializers.IntegerField(min_value=0, max_value=MAX_DAYS, required=False)
+    forecast_method = serializers.ChoiceField(choices=list(FORECAST_METHODS), required=False)
 
 
 class ResultSerializer(serializers.ModelSerializer):
@@ -41,12 +44,17 @@ class ResultSerializer(serializers.ModelSerializer):
             "in_stock",
             "minimum_stock",
             "low_stock",
+            "incoming_quantity",
+            "lead_time_days",
             "consumed",
             "average_daily_usage",
             "forecast_demand",
             "projected_stock",
             "days_until_stockout",
             "stockout_risk",
+            "recommended_order_quantity",
+            "order_by_date",
+            "needs_ordering",
         )
         read_only_fields = fields
 
@@ -54,3 +62,4 @@ class ResultSerializer(serializers.ModelSerializer):
 class ResultFilterSerializer(serializers.Serializer):
     low_stock = serializers.BooleanField(required=False, allow_null=True, default=None)
     stockout_risk = serializers.BooleanField(required=False, allow_null=True, default=None)
+    needs_ordering = serializers.BooleanField(required=False, allow_null=True, default=None)

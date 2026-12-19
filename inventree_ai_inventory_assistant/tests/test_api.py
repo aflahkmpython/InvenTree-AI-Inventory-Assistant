@@ -5,9 +5,13 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
+from audit.models import AuditLogEntry
 from common.models import NotificationMessage
+from company.models import Company, SupplierPart
 from InvenTree.helpers import current_date
+from order.models import PurchaseOrder, PurchaseOrderLineItem
 from part.models import Part
 from stock.models import StockItem
 
@@ -58,18 +62,26 @@ class PluginAPITest(PluginTestCase):
         self.assertEqual(data["default_forecasting_horizon"], 30)
         self.assertEqual(data["usage_history_days"], 90)
         self.assertIs(data["forecasting_enabled"], True)
+        self.assertEqual(data["default_lead_time"], 14)
+        self.assertEqual(data["forecast_method"], "simple")
 
     def test_run(self):
         run = self.post(RUNS, {}).data
         self.assertEqual(run["status"], "completed", run)
         self.assertEqual(
             run["summary"],
-            {"parts_analysed": 3, "low_stock": 1, "stockout_risk": 1, "usage_recorded": True},
+            {
+                "parts_analysed": 3,
+                "low_stock": 1,
+                "stockout_risk": 1,
+                "needs_ordering": 2,
+                "usage_recorded": True,
+            },
         )
 
         results = self.results(run)
-        # Soonest stockout first, and parts without usage last
-        self.assertEqual(list(results), ["Busy", "Plenty", "Idle"])
+        # Parts which need ordering first, then the soonest stockout
+        self.assertEqual(list(results), ["Busy", "Idle", "Plenty"])
 
         busy = results["Busy"]
         self.assertEqual(float(busy["in_stock"]), 10)
@@ -86,11 +98,94 @@ class PluginAPITest(PluginTestCase):
 
         self.assertEqual(list(self.results(run, low_stock="true")), ["Idle"])
         self.assertEqual(list(self.results(run, stockout_risk="true")), ["Busy"])
-        self.assertEqual(list(self.results(run, stockout_risk="false")), ["Plenty", "Idle"])
+        self.assertEqual(list(self.results(run, stockout_risk="false")), ["Idle", "Plenty"])
         self.get(f"{RUNS}{run['id']}/results/", {"low_stock": "maybe"}, expected_code=400)
 
         self.assertEqual(self.get(f"{RUNS}{run['id']}/").data["id"], run["id"])
         self.assertEqual(self.get(RUNS).data["count"], 1)
+
+    def order(self, part, quantity, **kwargs):
+        """Place a purchase order for a number of packs."""
+        supplier = Company.objects.create(name="Supplier", is_supplier=True)
+        supplier_part = SupplierPart.objects.create(part=part, supplier=supplier, SKU="SKU", **kwargs)
+        order = PurchaseOrder.objects.create(supplier=supplier, reference="PO-9999")
+        PurchaseOrderLineItem.objects.create(order=order, part=supplier_part, quantity=quantity)
+
+    def test_reorder(self):
+        results = self.results(self.post(RUNS, {}).data)
+        today = current_date()
+
+        # 1 per day for 14 + 30 days, plus a minimum of 5, less 10 in stock
+        busy = results["Busy"]
+        self.assertEqual(float(busy["incoming_quantity"]), 0)
+        self.assertEqual(busy["lead_time_days"], 14)
+        self.assertEqual(float(busy["recommended_order_quantity"]), 39)
+        self.assertEqual(busy["order_by_date"], str(today + timedelta(days=5 - 14)))
+        self.assertTrue(busy["needs_ordering"])
+
+        idle = results["Idle"]
+        self.assertEqual(float(idle["recommended_order_quantity"]), 2)
+        self.assertIsNone(idle["order_by_date"])
+        self.assertTrue(idle["needs_ordering"])
+
+        plenty = results["Plenty"]
+        self.assertEqual(float(plenty["recommended_order_quantity"]), 0)
+        self.assertGreater(plenty["order_by_date"], str(today))
+        self.assertFalse(plenty["needs_ordering"])
+
+    def test_reorder_rounded_to_packs(self):
+        self.order(self.busy, quantity=1, pack_quantity="4", multiple=3)
+        busy = self.results(self.post(RUNS, {}).data)["Busy"]
+        self.assertEqual(float(busy["incoming_quantity"]), 4)
+        # 35 are required, in multiples of 3 packs of 4
+        self.assertEqual(float(busy["recommended_order_quantity"]), 36)
+
+    def test_incoming_covers_demand(self):
+        self.order(self.busy, quantity=39)
+        run = self.post(RUNS, {}).data
+        busy = self.results(run)["Busy"]
+        self.assertEqual(float(busy["recommended_order_quantity"]), 0)
+        self.assertFalse(busy["needs_ordering"])
+        # The stockout forecast does not include incoming stock
+        self.assertTrue(busy["stockout_risk"])
+        self.assertEqual(run["summary"]["needs_ordering"], 1)
+
+    def test_needs_ordering_filter(self):
+        run = self.post(RUNS, {}).data
+        self.assertEqual(list(self.results(run, needs_ordering="true")), ["Busy", "Idle"])
+        self.assertEqual(list(self.results(run, needs_ordering="false")), ["Plenty"])
+        self.assertEqual(list(self.results(run, needs_ordering="true", low_stock="true")), ["Idle"])
+        self.get(f"{RUNS}{run['id']}/results/", {"needs_ordering": "maybe"}, expected_code=400)
+
+    def test_needs_ordering_is_first(self):
+        # Runs out after 'Plenty' would with this lead time, but is already below its minimum
+        self.add_part("Slow", stock=300, used=1, minimum_stock=1000)
+        Part.objects.filter(pk=self.plenty.pk).update(minimum_stock=1)
+        StockItem.objects.filter(part=self.plenty).update(quantity=10)
+        rows = self.results(self.post(RUNS, {}).data)
+        self.assertLess(rows["Plenty"]["days_until_stockout"], rows["Slow"]["days_until_stockout"])
+        self.assertEqual(list(rows), ["Busy", "Slow", "Idle", "Plenty"])
+
+    def test_lead_time(self):
+        self.plugin.set_setting("DEFAULT_LEAD_TIME", 3)
+        self.assertEqual(self.results(self.post(RUNS, {}).data)["Busy"]["lead_time_days"], 3)
+
+        # 5 can be used before reaching the minimum, which takes 5 days
+        busy = self.results(self.post(RUNS, {"lead_time_days": 4}).data)["Busy"]
+        self.assertEqual(busy["order_by_date"], str(current_date() + timedelta(days=1)))
+        self.assertFalse(busy["needs_ordering"])
+
+    def test_weighted_average(self):
+        # All of the usage was today, so it has the highest weight
+        run = self.post(RUNS, {"forecast_method": "weighted"}).data
+        busy = self.results(run)["Busy"]
+        self.assertAlmostEqual(float(busy["average_daily_usage"]), 90 * 90 / 4095, places=5)
+        self.assertEqual(float(busy["consumed"]), 90)
+
+        AuditLogEntry.objects.update(timestamp=timezone.now() - timedelta(days=80, hours=1))
+        self.plugin.set_setting("FORECAST_METHOD", "weighted")
+        busy = self.results(self.post(RUNS, {}).data)["Busy"]
+        self.assertAlmostEqual(float(busy["average_daily_usage"]), 90 * 10 / 4095, places=5)
 
     def test_overrides(self):
         run = self.post(RUNS, {"horizon_days": 5, "minimum_stock_threshold": 0}).data
@@ -98,7 +193,13 @@ class PluginAPITest(PluginTestCase):
         self.assertEqual(run["summary"]["low_stock"], 0)
         self.assertEqual(run["summary"]["stockout_risk"], 0)
 
-        for data in ({"horizon_days": 0}, {"history_days": 10**9}, {"minimum_stock_threshold": -1}):
+        for data in (
+            {"horizon_days": 0},
+            {"history_days": 10**9},
+            {"minimum_stock_threshold": -1},
+            {"lead_time_days": -1},
+            {"forecast_method": "magic"},
+        ):
             self.post(RUNS, data, expected_code=400)
 
     def test_forecasting_disabled(self):
@@ -108,12 +209,18 @@ class PluginAPITest(PluginTestCase):
         self.assertIsNone(run["summary"]["stockout_risk"])
         self.assertIsNone(self.results(run)["Busy"]["consumed"])
         self.assertIsNone(self.results(run)["Busy"]["stockout_risk"])
+        self.assertIsNone(run["summary"]["needs_ordering"])
+        self.assertIsNone(self.results(run)["Busy"]["needs_ordering"])
+        self.assertIsNone(self.results(run)["Busy"]["recommended_order_quantity"])
+        self.assertEqual(self.results(run)["Busy"]["lead_time_days"], 14)
 
     def test_settings_validation(self):
         for key, value in [
             ("DEFAULT_FORECASTING_HORIZON", 0),
             ("USAGE_HISTORY_DAYS", 5000),
             ("MINIMUM_STOCK_THRESHOLD", -1),
+            ("DEFAULT_LEAD_TIME", -1),
+            ("FORECAST_METHOD", "magic"),
         ]:
             with self.subTest(key=key), self.assertRaises(ValidationError):
                 self.plugin.set_setting(key, value)
