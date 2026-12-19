@@ -1,13 +1,13 @@
 # InvenTree AI Inventory Assistant
 
-A plugin for InvenTree 1.7.7 which reports low stock, and forecasts which parts are going to run out.
+A plugin for InvenTree (1.7.7 or later) which reports low stock, and forecasts which parts are going to run out.
 
 An *analysis run* takes a snapshot of every active, non-virtual part:
 
 - **Low stock:** stock is below the part's minimum, or below a default minimum if the part has none.
 - **Stockout forecast** (optional): average daily usage is calculated from recorded stock usage, and projected over the forecast horizon.
 
-Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock, parts or orders. Automatic purchasing is not implemented.
+Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock, parts or orders.
 
 ## Getting started
 
@@ -48,6 +48,12 @@ Lists accept `page` and `page_size` (up to 100). The `analysis-runs` endpoints r
 | Stockout alerts enabled | On | Notify the user who started a run if parts are forecast to run out |
 | Automatic purchasing | Off | Not implemented, and has no effect |
 | Debug logging | Off | Log a summary of each run, at the INFO level |
+
+## Known limitations
+
+- Forecasts use a simple moving average. They do not account for trends, seasons or incoming orders.
+- OAuth2 token access is untested.
+- Automatic purchasing is not implemented.
 
 ## Documentation
 

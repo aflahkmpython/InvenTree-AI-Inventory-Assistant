@@ -15,11 +15,10 @@ class AIInventoryAssistantPlugin(AppMixin, SettingsMixin, UrlsMixin, InvenTreePl
     TITLE = "InvenTree AI Inventory Assistant"
     DESCRIPTION = "Low stock analysis and stockout forecasting"
     VERSION = __version__
-    AUTHOR = "Contributors"
+    AUTHOR = "Aflah KM"
     LICENSE = "MIT"
     MIN_VERSION = "1.7.7"
-    MAX_VERSION = "1.7.7"
-    WEBSITE = "https://github.com/inventree-ai-inventory-assistant/inventree-ai-inventory-assistant"
+    WEBSITE = "https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant"
     SETTINGS = {
         "FORECASTING_ENABLED": {
             "name": "Forecasting enabled",

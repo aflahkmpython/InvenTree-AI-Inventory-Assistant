@@ -12,3 +12,70 @@ jobs:
       - run: python -m compileall inventree_ai_inventory_assistant
       - run: python -m unittest inventree_ai_inventory_assistant.tests.test_forecasting
       - run: python -m build
+
+  test:
+    name: Test (InvenTree 1.7.7, PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: inventree
+          POSTGRES_USER: inventree
+          POSTGRES_PASSWORD: password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inventree"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      INVENTREE_DB_ENGINE: postgresql
+      INVENTREE_DB_NAME: inventree
+      INVENTREE_DB_USER: inventree
+      INVENTREE_DB_PASSWORD: password
+      INVENTREE_DB_HOST: 127.0.0.1
+      INVENTREE_DB_PORT: 5432
+      INVENTREE_SITE_URL: http://localhost:8000
+      INVENTREE_MEDIA_ROOT: ${{ github.workspace }}/data/media
+      INVENTREE_STATIC_ROOT: ${{ github.workspace }}/data/static
+      INVENTREE_BACKUP_DIR: ${{ github.workspace }}/data/backup
+      INVENTREE_PLUGINS_ENABLED: 'True'
+      INVENTREE_PLUGIN_TESTING: 'True'
+      INVENTREE_PLUGIN_TESTING_SETUP: 'True'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+      - uses: actions/checkout@v4
+        with:
+          repository: inventree/InvenTree
+          ref: 1.7.7
+          path: InvenTree
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            InvenTree/src/backend/requirements.txt
+            InvenTree/src/backend/requirements-dev.txt
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 poppler-utils
+      - name: Install InvenTree and the plugin
+        run: |
+          pip install --require-hashes -r InvenTree/src/backend/requirements.txt
+          pip install --require-hashes -r InvenTree/src/backend/requirements-dev.txt
+          pip install "psycopg[binary]" -e ./plugin
+      - name: Create data directories
+        run: mkdir -p data/media data/static data/backup
+      # InvenTree only loads plugins if its main database has been migrated
+      - name: Migrate the database
+        working-directory: InvenTree/src/backend/InvenTree
+        run: python manage.py migrate
+      - name: Run all tests
+        working-directory: InvenTree/src/backend/InvenTree
+        run: python manage.py test inventree_ai_inventory_assistant.tests

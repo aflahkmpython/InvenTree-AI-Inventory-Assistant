@@ -10,6 +10,10 @@
 - OAuth2 tokens now require suitable scopes.
 - Runs are listed newest first, and `page_size` is supported.
 - Added runs and results to the admin interface.
+- Removed the maximum InvenTree version, so the plugin can be used with versions later than 1.7.7. These have not been tested.
+- Corrected the plugin author and website.
+- Added a "Known limitations" section to the README.
+- The full test suite now runs in GitHub Actions, against InvenTree 1.7.7 and PostgreSQL.
 
 ## 0.1.0
 
