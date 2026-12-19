@@ -46,6 +46,8 @@ class InventoryAnalysisResult(models.Model):
     # Null for runs made before version 0.3.0
     incoming_quantity = models.DecimalField(max_digits=25, decimal_places=6, null=True)
     lead_time_days = models.PositiveIntegerField(null=True)
+    # Null for parts which are not built, and for runs made before version 0.3.2
+    incoming_build_quantity = models.DecimalField(max_digits=25, decimal_places=6, null=True)
 
     # The fields below are null if forecasting was disabled for the run
     consumed = models.DecimalField(max_digits=25, decimal_places=6, null=True)

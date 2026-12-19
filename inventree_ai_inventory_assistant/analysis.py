@@ -23,6 +23,7 @@ from .inventory_service import (
     analysed_parts,
     can_view_inventory,
     include_variants,
+    incoming_by_build,
     incoming_by_part,
     order_multiples,
     parts_with_suppliers,
@@ -138,6 +139,7 @@ def analyse(run):
     parents = variant_parents()
     stock = include_variants(stock_by_part(run.created_by), parents)
     incoming = include_variants(incoming_by_part(), parents)
+    building = include_variants(incoming_by_build(), parents)
     multiples = order_multiples()
     supplied = parts_with_suppliers()
     usage = defaultdict(dict)  # {part_id: {days_ago: quantity}}
@@ -157,6 +159,10 @@ def analyse(run):
         in_stock = stock.get(part["pk"], Decimal(0))
         minimum = part["minimum_stock"] or default_minimum
         on_order = incoming.get(part["pk"], Decimal(0))
+        action = replenishment_action(part["purchaseable"], part["assembly"], part["pk"] in supplied)
+        purchased = action == models.InventoryAnalysisResult.Action.PURCHASE
+        built = action == models.InventoryAnalysisResult.Action.BUILD
+        being_built = building.get(part["pk"], Decimal(0)) if built else None
 
         result = models.InventoryAnalysisResult(
             run=run,
@@ -168,6 +174,7 @@ def analyse(run):
             minimum_stock=minimum,
             low_stock=in_stock < minimum,
             incoming_quantity=on_order,
+            incoming_build_quantity=being_built,
             lead_time_days=lead_time_days,
         )
 
@@ -184,13 +191,9 @@ def analyse(run):
             result.days_until_stockout = forecast.days_until_stockout
             result.stockout_risk = forecast.stockout_risk
 
-            action = replenishment_action(part["purchaseable"], part["assembly"], part["pk"] in supplied)
-            purchased = action == models.InventoryAnalysisResult.Action.PURCHASE
-            built = action == models.InventoryAnalysisResult.Action.BUILD
-
             reorder = recommend_order(
                 in_stock=in_stock,
-                incoming=on_order,
+                incoming=on_order + (being_built or 0),
                 minimum_stock=minimum,
                 daily=daily,
                 lead_time_days=lead_time_days,

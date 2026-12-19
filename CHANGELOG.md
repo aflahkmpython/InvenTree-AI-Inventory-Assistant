@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed parts being marked as needing building while a build order which covers the shortage is already open. The remaining quantity of open build orders (pending, in production or on hold) is now deducted from the quantity to build, and delays the order-by date.
+- Added `incoming_build_quantity` to results. It is null for parts which are not built.
+
+This version includes a database migration: run `invoke migrate` after upgrading. The new field is null for existing results.
+
 ## 0.3.1
 
 - Fixed parts which are built being recommended for purchase. Results now include a `recommended_action`, which is `purchase`, `build`, or null if nothing is needed.

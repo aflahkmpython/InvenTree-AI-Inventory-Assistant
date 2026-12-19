@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from audit.models import AuditLogEntry
 from build.models import Build, BuildItem
+from build.status_codes import BuildStatus
 from company.models import Company, SupplierPart
 from InvenTree.unit_test import InvenTreeTestCase
 from order.models import PurchaseOrder, PurchaseOrderLineItem
@@ -143,6 +144,36 @@ class InventoryServiceTest(InvenTreeTestCase):
 
         self.assertEqual(service.incoming_by_part(), {self.part.pk: 34})
         self.assertEqual(self.part.on_order, 34)
+
+    def test_incoming_builds(self):
+        template = Part.objects.create(
+            name="Board", description="Test part", assembly=True, is_template=True
+        )
+        board = Part.objects.create(
+            name="Board A", description="Test part", assembly=True, variant_of=template
+        )
+        self.assertEqual(service.incoming_by_build(), {})
+
+        for number, (status, quantity, completed) in enumerate([
+            (BuildStatus.PENDING, 1, 0),
+            (BuildStatus.PRODUCTION, 10, 4),
+            (BuildStatus.ON_HOLD, 20, 0),
+            # More completed than was ordered
+            (BuildStatus.PRODUCTION, 5, 9),
+            # Not open
+            (BuildStatus.CANCELLED, 100, 0),
+            (BuildStatus.COMPLETE, 100, 50),
+        ]):
+            build = Build.objects.create(part=board, quantity=quantity, reference=f"BO-{9000 + number}")
+            Build.objects.filter(pk=build.pk).update(status=status.value, completed=completed)
+
+        builds = service.incoming_by_build()
+        self.assertEqual(builds, {board.pk: 27})
+
+        # As for stock, a template includes its variants
+        totals = service.include_variants(builds, service.variant_parents())
+        self.assertEqual(totals, {board.pk: 27, template.pk: 27})
+        self.assertEqual(template.quantity_being_built, 27)
 
     def test_order_multiples(self):
         self.assertEqual(service.order_multiples(), {})

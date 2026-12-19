@@ -45,6 +45,7 @@ class ResultSerializer(serializers.ModelSerializer):
             "minimum_stock",
             "low_stock",
             "incoming_quantity",
+            "incoming_build_quantity",
             "lead_time_days",
             "consumed",
             "average_daily_usage",
