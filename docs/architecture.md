@@ -5,10 +5,12 @@
 | `plugin.py` | Plugin metadata, settings and URLs |
 | `views.py`, `serializers.py`, `permissions.py` | API |
 | `analysis.py` | Creates and executes runs, and sends notifications |
-| `tasks.py` | Entry point for the background worker |
+| `tasks.py` | Entry points for the background worker |
 | `inventory_service.py` | All access to InvenTree parts, stock, usage, purchasing and build data. Read-only |
 | `forecasting.py` | Forecast and reorder arithmetic. Does not depend on InvenTree or Django |
 | `suppliers.py` | Choice of supplier. Does not depend on InvenTree or Django |
+| `reports.py` | Grouping and totals of purchasing reports. Does not depend on InvenTree or Django |
+| `renderers.py` | CSV output of purchasing reports |
 | `models.py` | `InventoryAnalysisRun`, and an `InventoryAnalysisResult` for each part |
 
 ## Life of a run
@@ -17,6 +19,14 @@
 2. The worker changes the run from `pending` to `running`. This is atomic, so a run is never executed twice.
 3. Results are written in the same transaction which marks the run `completed`. On an error nothing is written, and the run is marked `failed`.
 4. If the worker is stopped part way through, InvenTree delivers the task again later, and the run is marked `failed`.
+
+## Scheduled runs
+
+The plugin registers one task with InvenTree's `ScheduleMixin`, which is always called daily. The task reads the settings, and starts a run if scheduled runs are enabled and one is due. The settings are not used to register the task, as InvenTree only updates the tasks of a plugin when plugins are reloaded, and not when a setting is changed.
+
+A run is due if the last scheduled run was started at least 1 day (daily) or 7 days (weekly) earlier, by date. Failed runs are not counted, so are repeated the next day.
+
+Scheduled runs have no user (`created_by` is null). They analyse all stock, and are visible to every user who may view parts and stock. When one completes with parts that need ordering, the members of the chosen group are notified. Members who are inactive, or who may not open the purchasing report, are skipped.
 
 ## How values are calculated
 
@@ -115,6 +125,16 @@ For example, 20 of a part are required. One supplier sells packs of 100 for 100.
 In the last two cases the price is shown in the currency of the supplier.
 
 **Permissions.** InvenTree requires the purchase order role to view supplier prices. Suggestions are stored with every run, but are only shown to users who have that role. This is checked for each request, as staff can see the runs of other users.
+
+### Purchasing reports
+
+A report is created from the stored results each time it is requested, and is not stored. It includes results with a recommended action of `purchase` which need ordering. Lines are in order of order-by date, and suppliers in order of name.
+
+**Totals** are in the InvenTree default currency at the time of the request. Line totals which were stored in another currency are converted with the current exchange rates, so a total may become complete once an exchange rate is added. Lines without a price, or which still cannot be converted, are left out of the total and counted in `lines_not_in_total`. The total is null if this applies to every line.
+
+`currency_conversion_failed` is set on a total if a line could not be converted, or if the price of another supplier could not be converted during the analysis. In the second case the total is complete, but a cheaper supplier may exist.
+
+In CSV output, text which a spreadsheet would treat as a formula is prefixed with a quote, as in InvenTree's own exports.
 
 ## InvenTree constraints
 

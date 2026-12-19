@@ -8,6 +8,7 @@ An *analysis run* takes a snapshot of every active, non-virtual part:
 - **Stockout forecast** (optional): average daily usage is calculated from recorded stock usage, and projected over the forecast horizon.
 - **Reorder recommendation** (with the forecast): how much of each part to purchase or build, and by when, allowing for lead time, open purchase orders and open build orders.
 - **Supplier suggestion**: which supplier to purchase each part from, and what it is expected to cost.
+- **Purchasing report**: the parts to order now, grouped by supplier with totals, as JSON or CSV. Analysis can be scheduled, and a group notified when parts need ordering.
 
 Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock or parts, and never creates or modifies purchase orders or build orders.
 
@@ -30,10 +31,11 @@ All paths are relative to `/plugin/ai-inventory-assistant/api/v1/`. Authenticate
 | --- | --- |
 | `GET status/` | Plugin version and state |
 | `GET config/` | Current analysis settings |
-| `GET analysis-runs/` | Your runs, newest first. Staff see the runs of all users |
+| `GET analysis-runs/` | Your runs and all scheduled runs, newest first. Staff see the runs of all users |
 | `POST analysis-runs/` | Start a run |
 | `GET analysis-runs/<id>/` | Status and summary of a run |
 | `GET analysis-runs/<id>/results/` | Result for each part: those which need ordering first, then those which need building, then the soonest stockout. Filter with `needs_ordering`, `recommended_action` (`purchase` or `build`), `supplier` (the ID of the suggested supplier), `low_stock` and `stockout_risk` |
+| `GET analysis-runs/<id>/purchasing-report/` | [Purchasing report](#purchasing-report) of a run. Add `?format=csv` to download it as CSV |
 
 Lists accept `page` and `page_size` (up to 100). The `analysis-runs` endpoints require permission to view both parts and stock.
 
@@ -72,6 +74,85 @@ Each part with a `recommended_action` of `purchase` also includes the supplier w
 
 These fields are null, and the `supplier` filter is refused, for users who do not have permission to view purchase orders. See [how the supplier is chosen](docs/architecture.md#supplier-suggestions).
 
+### Purchasing report
+
+The report lists the parts which should be purchased now (`recommended_action` is `purchase` and `needs_ordering` is true), grouped by suggested supplier. Parts without a suggested supplier are in a last group, named "No supplier".
+
+```json
+{
+  "run_id": 12,
+  "run_date": "2026-12-20",
+  "currency": "USD",
+  "suppliers": [
+    {
+      "supplier_id": 7,
+      "supplier_name": "Acme Components",
+      "lines": [
+        {
+          "part_id": 31,
+          "part_name": "Resistor 10k",
+          "part_ipn": "R-10K",
+          "supplier_part_sku": "AC-R10K",
+          "quantity": "500.000000",
+          "units": "",
+          "unit_price": "0.020000",
+          "line_total": "10.000000",
+          "currency": "USD",
+          "price_source": "price_break",
+          "order_by_date": "2026-12-18",
+          "currency_conversion_failed": false
+        }
+      ],
+      "subtotal": {"total": "10.000000", "lines_not_in_total": 0, "currency_conversion_failed": false}
+    },
+    {
+      "supplier_id": null,
+      "supplier_name": "No supplier",
+      "lines": [
+        {
+          "part_id": 45,
+          "part_name": "Enclosure",
+          "part_ipn": "ENC-1",
+          "supplier_part_sku": null,
+          "quantity": "20.000000",
+          "units": "",
+          "unit_price": null,
+          "line_total": null,
+          "currency": null,
+          "price_source": null,
+          "order_by_date": "2026-12-20",
+          "currency_conversion_failed": null
+        }
+      ],
+      "subtotal": {"total": null, "lines_not_in_total": 1, "currency_conversion_failed": false}
+    }
+  ],
+  "grand_total": {"total": "10.000000", "lines_not_in_total": 1, "currency_conversion_failed": false}
+}
+```
+
+Totals are in the InvenTree default currency. A total is incomplete if `lines_not_in_total` is above 0: those lines have no known price, or a price which cannot be converted. `currency_conversion_failed` is true if the price of any supplier could not be converted.
+
+With `?format=csv` the same report is downloaded as, for example, `purchasing-report-run-12-2026-12-20.csv`. It has one row for each line, and no totals:
+
+```csv
+supplier_id,supplier_name,supplier_part_sku,part_id,part_name,part_ipn,quantity,units,unit_price,line_total,currency,price_source,order_by_date,currency_conversion_failed
+7,Acme Components,AC-R10K,31,Resistor 10k,R-10K,500,,0.02,10,USD,price_break,2026-12-18,False
+,No supplier,,45,Enclosure,ENC-1,20,,,,,,2026-12-20,
+```
+
+The report requires permission to view parts, stock and purchase orders. It is refused with status 409 if the run is not complete, or if forecasting was off.
+
+### Scheduled analysis
+
+To start an analysis automatically:
+
+1. As an administrator, turn on **Enable schedule integration** in the InvenTree plugin settings. The background worker must be running.
+2. Turn on **Forecasting enabled** and **Scheduled analysis** in the settings of this plugin.
+3. Choose the **Schedule frequency**, and the **Notify group**.
+
+If any parts need ordering, each member of the group is sent a notification with a link to the purchasing report. Members who do not have permission to view the report are not notified. Scheduled runs do not belong to a user, so can be seen by everyone who may view parts and stock.
+
 ## Settings
 
 | Setting | Default | Description |
@@ -83,6 +164,9 @@ These fields are null, and the `supplier` filter is refused, for users who do no
 | Default lead time | 14 days | Time between ordering a part and receiving it |
 | Minimum stock threshold | 10 | Minimum for parts which do not specify their own. 0 disables it |
 | Stockout alerts enabled | On | Notify the user who started a run if parts are forecast to run out |
+| Scheduled analysis | Off | Start an analysis automatically. See [scheduled analysis](#scheduled-analysis) |
+| Schedule frequency | Daily | Daily or weekly |
+| Notify group | None | Group to notify if parts need ordering after a scheduled analysis |
 | Automatic purchasing | Off | Not implemented, and has no effect |
 | Debug logging | Off | Log a summary of each run, at the INFO level |
 

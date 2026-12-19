@@ -21,14 +21,18 @@ from .forecasting import (
     round_up_to_multiple,
 )
 from .inventory_service import (
+    all_stock_items,
     analysed_parts,
     can_view_inventory,
     exchange_rates,
     include_variants,
     incoming_by_build,
     incoming_by_part,
+    local_date,
     parts_with_suppliers,
+    purchasing_users,
     stock_by_part,
+    stock_items_for_user,
     supplier_offers,
     usage_by_day,
     variant_parents,
@@ -40,6 +44,7 @@ logger = structlog.get_logger("inventree")
 PLUGIN_SLUG = "ai-inventory-assistant"
 TASK_NAME = "inventree_ai_inventory_assistant.tasks.run_inventory_analysis"
 BATCH_SIZE = 500
+SCHEDULE_DAYS = {"daily": 1, "weekly": 7}
 
 
 class AnalysisError(Exception):
@@ -60,6 +65,31 @@ def create_run(plugin, user, overrides=None):
         **(overrides or {}),
     }
     return models.InventoryAnalysisRun.objects.create(created_by=user, configuration=configuration)
+
+
+def start_scheduled_run(plugin):
+    """Start a scheduled run, if they are enabled and one is due. Returns the run, or None.
+
+    This is called every day. The settings are checked here, as InvenTree does not update
+    the tasks of a plugin when its settings are changed.
+    """
+    from InvenTree.helpers import current_date
+
+    if not plugin.get_setting("SCHEDULED_ANALYSIS_ENABLED"):
+        return None
+
+    Run = models.InventoryAnalysisRun
+    previous = (
+        Run.objects.filter(created_by=None).exclude(status=Run.Status.FAILED).order_by("-created_at").first()
+    )
+    if previous:
+        elapsed = current_date() - local_date(previous.created_at)
+        if elapsed.days < SCHEDULE_DAYS[plugin.get_setting("SCHEDULE_FREQUENCY")]:
+            return None
+
+    run = create_run(plugin, None, {"notify_group": plugin.get_setting("SCHEDULE_NOTIFY_GROUP")})
+    start_run(run)
+    return run
 
 
 def start_run(run):
@@ -116,11 +146,13 @@ def execute_run(run_id):
     if run.configuration["debug_logging_enabled"]:
         logger.info("Inventory analysis completed", run=run.pk, **summary)
 
+    notify = notify_group if run.is_scheduled else notify_user
+
     try:
-        notify_user(run)
+        notify(run)
     except Exception:
         # The analysis itself is complete
-        log_error("notify_user", plugin=PLUGIN_SLUG)
+        log_error("notify", plugin=PLUGIN_SLUG)
 
 
 def analyse(run):
@@ -129,7 +161,11 @@ def analyse(run):
     from common.settings import get_global_setting
     from InvenTree.helpers import current_date
 
-    if not can_view_inventory(run.created_by):
+    if run.is_scheduled:
+        stock_items = all_stock_items()
+    elif can_view_inventory(run.created_by):
+        stock_items = stock_items_for_user(run.created_by)
+    else:
         raise AnalysisError("The user does not have permission to view parts and stock")
 
     config = run.configuration
@@ -141,7 +177,7 @@ def analyse(run):
     lead_time_days = config["lead_time_days"]
 
     parents = variant_parents()
-    stock = include_variants(stock_by_part(run.created_by), parents)
+    stock = include_variants(stock_by_part(stock_items), parents)
     incoming = include_variants(incoming_by_part(), parents)
     building = include_variants(incoming_by_build(), parents)
     supplied = parts_with_suppliers()
@@ -268,6 +304,45 @@ def notify_user(run):
             ),
             "link": construct_absolute_url(
                 f"/plugin/{PLUGIN_SLUG}/api/v1/analysis-runs/{run.pk}/results/?stockout_risk=true"
+            ),
+        },
+    )
+
+
+def notify_group(run):
+    """Notify the chosen group after a scheduled run, if any parts need ordering.
+
+    Only the members who may open the purchasing report are notified.
+    """
+    from common.notifications import trigger_notification
+    from InvenTree.helpers_model import construct_absolute_url
+
+    if not run.configuration["forecasting_enabled"]:
+        logger.warning("Scheduled analysis makes no recommendations, as forecasting is off", run=run.pk)
+        return
+
+    count = run.summary["needs_ordering"]
+
+    if not count:
+        return
+
+    users = purchasing_users(run.configuration.get("notify_group"))
+
+    if not users:
+        logger.warning("No users to notify of parts which need ordering", run=run.pk)
+        return
+
+    trigger_notification(
+        None,
+        "ai_inventory.purchasing",
+        notification_uid=run.pk,
+        targets=users,
+        check_recent=False,
+        context={
+            "name": "Parts need ordering",
+            "message": f"Parts which need ordering: {count}",
+            "link": construct_absolute_url(
+                f"/plugin/{PLUGIN_SLUG}/api/v1/analysis-runs/{run.pk}/purchasing-report/"
             ),
         },
     )

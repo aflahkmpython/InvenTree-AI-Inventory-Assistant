@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Added a purchasing report for each analysis run, at `analysis-runs/<id>/purchasing-report/`: the parts which need ordering, grouped by suggested supplier, with a subtotal for each supplier and a grand total. Add `?format=csv` to download it as CSV. It requires permission to view purchase orders.
+- Added scheduled analysis runs, daily or weekly, which are off by default. A chosen group is notified if parts need ordering, with a link to the report. This uses the new "Scheduled analysis", "Schedule frequency" and "Notify group" settings, and requires schedule integration to be enabled in InvenTree.
+- Runs include a `scheduled` field. Scheduled runs can be seen by all users who may view parts and stock.
+
+This version includes a database migration: run `invoke migrate` after upgrading.
+
 ## 0.4.0
 
 - Added supplier suggestions for parts to purchase: the supplier with the lowest total cost, based on price breaks, pack size and order multiple. If no supplier has price breaks, the last purchase price is used, and otherwise the default supplier is suggested.

@@ -4,8 +4,10 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from functools import cache
 
+from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import F, Sum
+from django.utils import timezone
 
 from djmoney.contrib.exchange.exceptions import MissingRate
 from djmoney.contrib.exchange.models import convert_money
@@ -34,6 +36,11 @@ USAGE_EVENTS = (
 )
 
 
+def local_date(time):
+    """Return the date of a stored time. InvenTree may be configured without timezone support."""
+    return (timezone.localtime(time) if timezone.is_aware(time) else time).date()
+
+
 def can_view_inventory(user):
     """Return True if the user may view both parts and stock items."""
     return bool(user and user.is_authenticated) and all(
@@ -49,17 +56,27 @@ def can_view_purchasing(user):
     )
 
 
+def purchasing_users(group_id):
+    """Return the members of a group who may open a purchasing report."""
+    group = Group.objects.filter(pk=group_id).first() if group_id else None
+    users = group.user_set.filter(is_active=True) if group else []
+    return [user for user in users if can_view_inventory(user) and can_view_purchasing(user)]
+
+
+def all_stock_items():
+    return StockItem.objects.all()
+
+
 def stock_items_for_user(user):
     if not can_view_inventory(user):
         return StockItem.objects.none()
     return StockItem.objects.all()
 
 
-def stock_by_part(user):
-    """Return {part_id: quantity} for all stock which is currently 'in stock'."""
+def stock_by_part(items):
+    """Return {part_id: quantity} for the stock items which are currently 'in stock'."""
     rows = (
-        stock_items_for_user(user)
-        .filter(StockItem.IN_STOCK_FILTER)
+        items.filter(StockItem.IN_STOCK_FILTER)
         .order_by()
         .values("part_id")
         .annotate(total=Sum("quantity"))

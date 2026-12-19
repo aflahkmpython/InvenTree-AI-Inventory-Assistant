@@ -1,7 +1,7 @@
 from django.core.validators import MaxValueValidator, MinValueValidator
 
 from plugin import InvenTreePlugin
-from plugin.mixins import AppMixin, SettingsMixin, UrlsMixin
+from plugin.mixins import AppMixin, ScheduleMixin, SettingsMixin, UrlsMixin
 
 from . import __version__
 from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
@@ -9,16 +9,23 @@ from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
 DAYS_VALIDATOR = [int, MinValueValidator(1), MaxValueValidator(MAX_DAYS)]
 
 
-class AIInventoryAssistantPlugin(AppMixin, SettingsMixin, UrlsMixin, InvenTreePlugin):
+class AIInventoryAssistantPlugin(AppMixin, ScheduleMixin, SettingsMixin, UrlsMixin, InvenTreePlugin):
     NAME = "AI Inventory Assistant"
     SLUG = "ai-inventory-assistant"
     TITLE = "InvenTree AI Inventory Assistant"
-    DESCRIPTION = "Low stock analysis, stockout forecasting and reorder recommendations"
+    DESCRIPTION = "Low stock analysis, stockout forecasting and purchasing reports"
     VERSION = __version__
     AUTHOR = "Aflah KM"
     LICENSE = "MIT"
     MIN_VERSION = "1.7.7"
     WEBSITE = "https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant"
+    SCHEDULED_TASKS = {
+        # Settings are checked by the task itself: see start_scheduled_run()
+        "scheduled_analysis": {
+            "func": "inventree_ai_inventory_assistant.tasks.run_scheduled_analysis",
+            "schedule": "D",
+        },
+    }
     SETTINGS = {
         "FORECASTING_ENABLED": {
             "name": "Forecasting enabled",
@@ -64,6 +71,23 @@ class AIInventoryAssistantPlugin(AppMixin, SettingsMixin, UrlsMixin, InvenTreePl
             "description": "Notify the user who started an analysis if parts are forecast to run out",
             "default": True,
             "validator": bool,
+        },
+        "SCHEDULED_ANALYSIS_ENABLED": {
+            "name": "Scheduled analysis",
+            "description": "Start an analysis automatically. Requires schedule integration and forecasting",
+            "default": False,
+            "validator": bool,
+        },
+        "SCHEDULE_FREQUENCY": {
+            "name": "Schedule frequency",
+            "description": "How often to start a scheduled analysis",
+            "choices": [("daily", "Daily"), ("weekly", "Weekly")],
+            "default": "daily",
+        },
+        "SCHEDULE_NOTIFY_GROUP": {
+            "name": "Notify group",
+            "description": "Group to notify if parts need ordering after a scheduled analysis",
+            "model": "auth.group",
         },
         "AUTOMATIC_PURCHASING_ENABLED": {
             "name": "Automatic purchasing (unavailable)",
@@ -117,5 +141,10 @@ class AIInventoryAssistantPlugin(AppMixin, SettingsMixin, UrlsMixin, InvenTreePl
                 "api/v1/analysis-runs/<int:pk>/results/",
                 views.AnalysisResultsView.as_view(),
                 name="analysis-results",
+            ),
+            path(
+                "api/v1/analysis-runs/<int:pk>/purchasing-report/",
+                views.PurchasingReportView.as_view(),
+                name="purchasing-report",
             ),
         ]

@@ -5,14 +5,13 @@ from decimal import Decimal
 from djmoney.contrib.exchange.models import ExchangeBackend, Rate
 from djmoney.money import Money
 
-from common.settings import set_global_setting
 from company.models import Company, SupplierPart, SupplierPriceBreak
 from order.models import PurchaseOrder, PurchaseOrderLineItem
 from order.status_codes import PurchaseOrderStatus
 from part.models import Part
 from stock.models import StockItem
 
-from .base import PluginTestCase
+from .base import PurchasingTestCase
 
 RUNS = "/plugin/ai-inventory-assistant/api/v1/analysis-runs/"
 SUPPLIER_FIELDS = (
@@ -27,32 +26,7 @@ SUPPLIER_FIELDS = (
 )
 
 
-class SupplierSuggestionTest(PluginTestCase):
-    roles = ["part.view", "stock.view", "purchase_order.view"]
-
-    def setUp(self):
-        super().setUp()
-        self.plugin.set_setting("FORECASTING_ENABLED", True)
-        set_global_setting("INVENTREE_DEFAULT_CURRENCY", "USD")
-        # 48 are required
-        self.part = self.add_part("Resistor")
-
-    def add_part(self, name, **kwargs):
-        part = Part.objects.create(name=name, description="Test part", minimum_stock=50, **kwargs)
-        StockItem.objects.create(part=part, quantity=2)
-        return part
-
-    def supply(self, name, breaks=None, currency="USD", part=None, **kwargs):
-        supplier, _ = Company.objects.get_or_create(name=name, is_supplier=True)
-        supplier_part = SupplierPart.objects.create(
-            part=part or self.part, supplier=supplier, SKU=f"{name}-1", **kwargs
-        )
-        for quantity, price in (breaks or {}).items():
-            SupplierPriceBreak.objects.create(
-                part=supplier_part, quantity=quantity, price=Money(price, currency)
-            )
-        return supplier_part
-
+class SupplierSuggestionTest(PurchasingTestCase):
     def purchase(self, supplier_part, price, status=PurchaseOrderStatus.COMPLETE):
         order = PurchaseOrder.objects.create(
             supplier=supplier_part.supplier, reference=f"PO-{9000 + PurchaseOrder.objects.count()}"

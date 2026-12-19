@@ -1,6 +1,9 @@
 """Tests for loading the plugin. Reloading replaces the plugin's modules, so they are not imported here."""
 
 from django.core.management import call_command
+from django.utils.module_loading import import_string
+
+from django_q.models import Schedule
 
 from plugin.registry import registry
 
@@ -23,6 +26,12 @@ class PluginRegistryTest(PluginTestCase):
             run = self.post(RUNS, {}).data
             self.assertEqual(run["status"], "completed", run)
             self.get(f"{RUNS}{run['id']}/results/")
+
+            task = Schedule.objects.get(name="plugin.ai-inventory-assistant.scheduled_analysis")
+            self.assertEqual(task.schedule_type, Schedule.DAILY)
+            # The task does nothing, as scheduled runs are not enabled
+            import_string(task.func)()
+            self.assertEqual(self.get(RUNS).data["results"][0]["id"], run["id"])
 
     def test_admin(self):
         from django.contrib import admin

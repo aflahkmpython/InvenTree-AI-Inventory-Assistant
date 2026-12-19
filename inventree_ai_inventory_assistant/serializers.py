@@ -6,11 +6,14 @@ from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
 
 
 class RunSerializer(serializers.ModelSerializer):
+    scheduled = serializers.BooleanField(source="is_scheduled", read_only=True)
+
     class Meta:
         model = models.InventoryAnalysisRun
         fields = (
             "id",
             "status",
+            "scheduled",
             "created_at",
             "started_at",
             "completed_at",
@@ -97,3 +100,43 @@ class ResultFilterSerializer(serializers.Serializer):
     recommended_action = serializers.ChoiceField(
         choices=models.InventoryAnalysisResult.Action.choices, required=False
     )
+
+
+def amount_field():
+    return serializers.DecimalField(max_digits=None, decimal_places=6, allow_null=True)
+
+
+class ReportLineSerializer(serializers.Serializer):
+    part_id = serializers.IntegerField()
+    part_name = serializers.CharField()
+    part_ipn = serializers.CharField()
+    supplier_part_sku = serializers.CharField(allow_null=True)
+    quantity = amount_field()
+    units = serializers.CharField()
+    unit_price = amount_field()
+    line_total = amount_field()
+    currency = serializers.CharField(allow_null=True)
+    price_source = serializers.CharField(allow_null=True)
+    order_by_date = serializers.DateField(allow_null=True)
+    currency_conversion_failed = serializers.BooleanField(allow_null=True)
+
+
+class ReportTotalSerializer(serializers.Serializer):
+    total = amount_field()
+    lines_not_in_total = serializers.IntegerField()
+    currency_conversion_failed = serializers.BooleanField()
+
+
+class ReportSupplierSerializer(serializers.Serializer):
+    supplier_id = serializers.IntegerField(allow_null=True)
+    supplier_name = serializers.CharField()
+    lines = ReportLineSerializer(many=True)
+    subtotal = ReportTotalSerializer()
+
+
+class PurchasingReportSerializer(serializers.Serializer):
+    run_id = serializers.IntegerField()
+    run_date = serializers.DateField()
+    currency = serializers.CharField()
+    suppliers = ReportSupplierSerializer(many=True)
+    grand_total = ReportTotalSerializer()
