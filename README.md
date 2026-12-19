@@ -12,9 +12,25 @@ An *analysis run* takes a snapshot of every active, non-virtual part:
 
 Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock or parts, and never creates or modifies purchase orders or build orders.
 
+## Install
+
+Either install the package into the InvenTree Python environment:
+
+```sh
+pip install inventree-ai-inventory-assistant
+```
+
+Or install it from InvenTree, as a superuser:
+
+1. Open **Admin Center** → **Plugins**, and select **Install Plugin**.
+2. Enter `inventree-ai-inventory-assistant` as the **Package Name**. Leave the other fields blank to install the latest version.
+3. Confirm the installation, and submit.
+
+The plugin must then be activated and its database tables created: follow the [installation guide](https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/blob/main/docs/installation.md) from step 2.
+
 ## Getting started
 
-See [installation](docs/installation.md). Then, using an InvenTree API token:
+Using an InvenTree API token:
 
 ```sh
 API=https://inventree.example.com/plugin/ai-inventory-assistant/api/v1
@@ -56,7 +72,7 @@ Each result includes:
 | `needs_ordering` | True if the part should be purchased now |
 | `needs_building` | True if the part should be built now |
 
-All except the first three are null if forecasting is off. See [how they are calculated](docs/architecture.md#reorder-recommendations).
+All except the first three are null if forecasting is off. See [how they are calculated](https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/blob/main/docs/architecture.md#reorder-recommendations).
 
 ### Supplier suggestions
 
@@ -72,7 +88,7 @@ Each part with a `recommended_action` of `purchase` also includes the supplier w
 | `currency` | The InvenTree default currency, or the currency of the supplier if the price could not be converted |
 | `currency_conversion_failed` | True if the price of any supplier could not be converted. The suggestion may then not be the cheapest |
 
-These fields are null, and the `supplier` filter is refused, for users who do not have permission to view purchase orders. See [how the supplier is chosen](docs/architecture.md#supplier-suggestions).
+These fields are null, and the `supplier` filter is refused, for users who do not have permission to view purchase orders. See [how the supplier is chosen](https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/blob/main/docs/architecture.md#supplier-suggestions).
 
 ### Purchasing report
 
@@ -183,6 +199,6 @@ If any parts need ordering, each member of the group is sent a notification with
 
 ## Documentation
 
-- [Installation](docs/installation.md)
-- [Architecture, and how forecasts are calculated](docs/architecture.md)
-- [Development](docs/development.md)
+- [Installation](https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/blob/main/docs/installation.md)
+- [Architecture, and how forecasts are calculated](https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/blob/main/docs/architecture.md)
+- [Development](https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/blob/main/docs/development.md)
