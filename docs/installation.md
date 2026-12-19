@@ -1,3 +1,21 @@
-# docs/installation.md
+# Installation
 
-Phase 1 foundation. InvenTree 1.7.7 integration verification pending.
+Requires InvenTree 1.7.7, with plugins enabled (`INVENTREE_PLUGINS_ENABLED=True`).
+
+1. Install the plugin into the InvenTree Python environment. Use `pip install -e .` from a copy of this repository, or add it to the InvenTree `plugins.txt` file.
+2. As an administrator, turn on **Enable app integration** and **Enable URL integration** in the InvenTree plugin settings.
+3. Activate **AI Inventory Assistant** in the list of plugins.
+4. Create the database tables with `invoke migrate`. The plugin must already be active, otherwise its migrations are skipped.
+5. Restart the InvenTree server and the background worker.
+
+`GET /plugin/ai-inventory-assistant/api/v1/status/` then returns the plugin version.
+
+Forecasting is off by default: turn on **Forecasting enabled** in the plugin settings. It also needs the InvenTree audit log to be enabled, as that is where stock usage is recorded.
+
+## Upgrading
+
+Install the new version, then repeat steps 4 and 5.
+
+## Removing old runs
+
+Runs are kept until they are deleted, which can be done from the InvenTree admin interface. A user cannot be deleted while they have runs.

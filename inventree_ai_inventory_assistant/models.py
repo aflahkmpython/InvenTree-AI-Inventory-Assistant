@@ -9,10 +9,50 @@ class InventoryAnalysisRun(models.Model):
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
 
+    id = models.BigAutoField(primary_key=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     configuration = models.JSONField(default=dict)
+    summary = models.JSONField(default=dict)
     error_message = models.TextField(blank=True, default="")
+
+    def __str__(self):
+        return f"Inventory analysis {self.pk} ({self.status})"
+
+
+class InventoryAnalysisResult(models.Model):
+    """The outcome of an analysis run for a single part.
+
+    Part details are copied, rather than referenced with a foreign key: results remain a
+    record of the run, and parts can still be deleted while this plugin is disabled.
+    """
+
+    id = models.BigAutoField(primary_key=True)
+    run = models.ForeignKey(InventoryAnalysisRun, on_delete=models.CASCADE, related_name="results")
+    part_id = models.PositiveBigIntegerField()
+    part_name = models.CharField(max_length=255)
+    part_ipn = models.CharField(max_length=255, blank=True, default="")
+    units = models.CharField(max_length=32, blank=True, default="")
+    in_stock = models.DecimalField(max_digits=25, decimal_places=6)
+    minimum_stock = models.DecimalField(max_digits=25, decimal_places=6)
+    low_stock = models.BooleanField(default=False)
+
+    # The fields below are null if forecasting was disabled for the run
+    consumed = models.DecimalField(max_digits=25, decimal_places=6, null=True)
+    average_daily_usage = models.DecimalField(max_digits=25, decimal_places=6, null=True)
+    forecast_demand = models.DecimalField(max_digits=25, decimal_places=6, null=True)
+    projected_stock = models.DecimalField(max_digits=25, decimal_places=6, null=True)
+    # Also null if the part has no recorded usage
+    days_until_stockout = models.PositiveIntegerField(null=True)
+    stockout_risk = models.BooleanField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["run", "part_id"], name="ai_inventory_unique_run_part"),
+        ]
+
+    def __str__(self):
+        return f"{self.part_name} (run {self.run_id})"

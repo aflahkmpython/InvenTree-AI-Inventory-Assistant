@@ -1,0 +1,33 @@
+"""Admin integration.
+
+Every model must be registered here: InvenTree reloads this module if it finds a model which
+is not, and that fails for the models which are already registered.
+"""
+
+from django.contrib import admin
+
+from . import models
+
+
+class ReadOnlyAdmin(admin.ModelAdmin):
+    """Records can be inspected and deleted, but not created or edited."""
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(models.InventoryAnalysisRun)
+class InventoryAnalysisRunAdmin(ReadOnlyAdmin):
+    list_display = ("id", "status", "created_by", "created_at", "completed_at")
+    list_filter = ("status",)
+    list_select_related = ("created_by",)
+
+
+@admin.register(models.InventoryAnalysisResult)
+class InventoryAnalysisResultAdmin(ReadOnlyAdmin):
+    list_display = ("part_name", "run_id", "in_stock", "low_stock", "stockout_risk")
+    list_filter = ("low_stock", "stockout_risk")
+    search_fields = ("part_name", "part_ipn")

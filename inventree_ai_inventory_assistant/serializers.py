@@ -1,0 +1,56 @@
+from rest_framework import serializers
+
+from . import models
+from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
+
+
+class RunSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = models.InventoryAnalysisRun
+        fields = (
+            "id",
+            "status",
+            "created_at",
+            "started_at",
+            "completed_at",
+            "configuration",
+            "summary",
+            "error_message",
+        )
+        read_only_fields = fields
+
+
+class RunRequestSerializer(serializers.Serializer):
+    """Optional values which replace the plugin settings for a single run."""
+
+    horizon_days = serializers.IntegerField(min_value=1, max_value=MAX_DAYS, required=False)
+    history_days = serializers.IntegerField(min_value=1, max_value=MAX_DAYS, required=False)
+    minimum_stock_threshold = serializers.IntegerField(
+        min_value=0, max_value=MAX_STOCK_THRESHOLD, required=False
+    )
+
+
+class ResultSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = models.InventoryAnalysisResult
+        fields = (
+            "part_id",
+            "part_name",
+            "part_ipn",
+            "units",
+            "in_stock",
+            "minimum_stock",
+            "low_stock",
+            "consumed",
+            "average_daily_usage",
+            "forecast_demand",
+            "projected_stock",
+            "days_until_stockout",
+            "stockout_risk",
+        )
+        read_only_fields = fields
+
+
+class ResultFilterSerializer(serializers.Serializer):
+    low_stock = serializers.BooleanField(required=False, allow_null=True, default=None)
+    stockout_risk = serializers.BooleanField(required=False, allow_null=True, default=None)

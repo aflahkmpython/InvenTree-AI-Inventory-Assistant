@@ -3,12 +3,14 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "inventree-ai-inventory-assistant"
-version = "0.1.0"
+dynamic = ["version"]
 requires-python = ">=3.11"
-description = "InvenTree inventory assistant foundation"
+description = "Low stock analysis and stockout forecasting for InvenTree"
 readme = "README.md"
 license = {text = "MIT"}
 [project.entry-points.inventree_plugins]
 ai_inventory_assistant = "inventree_ai_inventory_assistant.plugin:AIInventoryAssistantPlugin"
 [tool.setuptools.packages.find]
 include = ["inventree_ai_inventory_assistant*"]
+[tool.setuptools.dynamic]
+version = {attr = "inventree_ai_inventory_assistant.__version__"}

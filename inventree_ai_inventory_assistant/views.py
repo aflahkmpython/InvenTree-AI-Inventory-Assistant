@@ -1,11 +1,23 @@
-from rest_framework.generics import ListAPIView
+from django.db.models import F
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
-from rest_framework.serializers import ModelSerializer
 from rest_framework.views import APIView
 
-from .models import InventoryAnalysisRun
-from .permissions import AuthenticatedInventoryPermission, analysis_runs_for_user
+from .analysis import create_run, start_run
+from .permissions import (
+    AuthenticatedInventoryPermission,
+    InventoryAnalysisPermission,
+    analysis_runs_for_user,
+)
+from .serializers import (
+    ResultFilterSerializer,
+    ResultSerializer,
+    RunRequestSerializer,
+    RunSerializer,
+)
 
 
 class StatusView(APIView):
@@ -13,7 +25,7 @@ class StatusView(APIView):
     plugin = None
 
     def get(self, request):
-        return Response({"slug": "ai-inventory-assistant", "version": self.plugin.VERSION, "state": "operational"})
+        return Response({"slug": self.plugin.SLUG, "version": self.plugin.VERSION, "state": "operational"})
 
 
 class ConfigView(APIView):
@@ -21,25 +33,67 @@ class ConfigView(APIView):
     plugin = None
 
     def get(self, request):
-        keys = ("FORECASTING_ENABLED", "DEFAULT_FORECASTING_HORIZON", "MINIMUM_STOCK_THRESHOLD", "STOCKOUT_ALERT_ENABLED")
+        keys = (
+            "FORECASTING_ENABLED",
+            "DEFAULT_FORECASTING_HORIZON",
+            "USAGE_HISTORY_DAYS",
+            "MINIMUM_STOCK_THRESHOLD",
+            "STOCKOUT_ALERT_ENABLED",
+        )
         return Response({key.lower(): self.plugin.get_setting(key) for key in keys})
 
 
-class RunSerializer(ModelSerializer):
-    class Meta:
-        model = InventoryAnalysisRun
-        fields = ("id", "status", "created_at", "started_at", "completed_at", "configuration", "error_message")
-
-
-class RunPagination(PageNumberPagination):
+class AnalysisPagination(PageNumberPagination):
     page_size = 50
+    page_size_query_param = "page_size"
     max_page_size = 100
 
 
 class AnalysisRunsView(ListAPIView):
-    pagination_class = RunPagination
-    permission_classes = [AuthenticatedInventoryPermission]
+    """List analysis runs (GET), or start a new one (POST)."""
+
+    pagination_class = AnalysisPagination
+    permission_classes = [InventoryAnalysisPermission]
+    serializer_class = RunSerializer
+    plugin = None
+
+    def get_queryset(self):
+        return analysis_runs_for_user(self.request.user)
+
+    def post(self, request):
+        serializer = RunRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        run = create_run(self.plugin, request.user, serializer.validated_data)
+        start_run(run)
+
+        # The run has already finished if there is no background worker
+        run.refresh_from_db()
+        return Response(self.get_serializer(run).data, status=status.HTTP_201_CREATED)
+
+
+class AnalysisRunView(RetrieveAPIView):
+    permission_classes = [InventoryAnalysisPermission]
     serializer_class = RunSerializer
 
     def get_queryset(self):
         return analysis_runs_for_user(self.request.user)
+
+
+class AnalysisResultsView(ListAPIView):
+    """List the results of a run, with the parts which will run out soonest first."""
+
+    pagination_class = AnalysisPagination
+    permission_classes = [InventoryAnalysisPermission]
+    serializer_class = ResultSerializer
+
+    def get_queryset(self):
+        run = get_object_or_404(analysis_runs_for_user(self.request.user), pk=self.kwargs["pk"])
+
+        filters = ResultFilterSerializer(data=self.request.query_params.dict())
+        filters.is_valid(raise_exception=True)
+        selected = {key: value for key, value in filters.validated_data.items() if value is not None}
+
+        return run.results.filter(**selected).order_by(
+            F("days_until_stockout").asc(nulls_last=True), "-low_stock", "part_name", "pk"
+        )

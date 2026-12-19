@@ -1,9 +1,132 @@
-"""Read-only integration with InvenTree's internal stock model."""
+"""Read-only access to InvenTree's parts, stock levels and stock usage."""
 
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+
+from django.contrib.contenttypes.models import ContentType
+from django.db.models import Sum
+
+from audit.models import AuditLogEntry
+from part.models import Part
 from stock.models import StockItem
+from stock.status_codes import StockHistoryCode
+from users.permissions import check_user_permission
+
+# Stock history events which record stock being used.
+# Splits, moves, merges and stock counts are excluded, as they do not represent demand.
+USAGE_EVENTS = (
+    StockHistoryCode.STOCK_REMOVE,
+    StockHistoryCode.INSTALLED_INTO_ASSEMBLY,
+    StockHistoryCode.BUILD_CONSUMED,
+    StockHistoryCode.SHIPPED_AGAINST_SALES_ORDER,
+    StockHistoryCode.SENT_TO_CUSTOMER,
+)
+
+
+def can_view_inventory(user):
+    """Return True if the user may view both parts and stock items."""
+    return bool(user and user.is_authenticated) and all(
+        check_user_permission(user, model, "view") for model in (Part, StockItem)
+    )
 
 
 def stock_items_for_user(user):
-    if not user.is_authenticated or not user.has_perm("stock.view_stockitem"):
+    if not can_view_inventory(user):
         return StockItem.objects.none()
     return StockItem.objects.all()
+
+
+def stock_by_part(user):
+    """Return {part_id: quantity} for all stock which is currently 'in stock'."""
+    rows = (
+        stock_items_for_user(user)
+        .filter(StockItem.IN_STOCK_FILTER)
+        .order_by()
+        .values("part_id")
+        .annotate(total=Sum("quantity"))
+    )
+    return {row["part_id"]: row["total"] for row in rows}
+
+
+def used_quantity(event_type, changes, additional_data):
+    """Return the quantity used by a single audit log entry."""
+    deltas = (additional_data or {}).get("deltas") or {}
+
+    if event_type == StockHistoryCode.STOCK_REMOVE:
+        # Here 'quantity' is the quantity remaining, not the quantity removed
+        value = deltas.get("removed")
+    else:
+        value = deltas.get("quantity")
+
+        if value is None:
+            # The audit log omits a delta which is also recorded as a field change,
+            # as is the case when the used stock was split from a larger item
+            change = (changes or {}).get("quantity") or [None]
+            value = change[-1]
+
+    try:
+        quantity = Decimal(str(value))
+    except InvalidOperation:
+        return Decimal(0)
+
+    return quantity if quantity.is_finite() and quantity > 0 else Decimal(0)
+
+
+def usage_by_part(since):
+    """Return {part_id: quantity} for all stock used since the provided time."""
+    entries = (
+        AuditLogEntry.objects.filter(
+            content_type=ContentType.objects.get_for_model(StockItem),
+            parent_content_type=ContentType.objects.get_for_model(Part),
+            event_type__in=[int(code) for code in USAGE_EVENTS],
+            timestamp__gte=since,
+        )
+        .order_by()
+        .values_list("parent_object_pk", "event_type", "changes", "additional_data")
+    )
+
+    usage = defaultdict(Decimal)
+
+    for part_pk, event_type, changes, additional_data in entries.iterator(chunk_size=2000):
+        usage[int(part_pk)] += used_quantity(event_type, changes, additional_data)
+
+    return dict(usage)
+
+
+def include_variants(quantities, parents):
+    """Add the quantity of each part to all of its template parts.
+
+    This matches InvenTree, where the stock of a template includes its variants.
+
+    Arguments:
+        quantities: Dict of {part_id: quantity}
+        parents: Dict of {part_id: variant_of_id}, for every part which is a variant
+    """
+    totals = defaultdict(Decimal)
+
+    for part_id, quantity in quantities.items():
+        seen = set()
+
+        while part_id is not None and part_id not in seen:
+            seen.add(part_id)
+            totals[part_id] += quantity
+            part_id = parents.get(part_id)
+
+    return totals
+
+
+def variant_parents():
+    return dict(
+        Part.objects.filter(variant_of__isnull=False)
+        .order_by()
+        .values_list("pk", "variant_of_id")
+    )
+
+
+def analysed_parts():
+    """Return the parts to analyse: all active parts which can hold stock."""
+    return (
+        Part.objects.filter(active=True, virtual=False)
+        .order_by("pk")
+        .values("pk", "name", "IPN", "units", "minimum_stock", "creation_date")
+    )
