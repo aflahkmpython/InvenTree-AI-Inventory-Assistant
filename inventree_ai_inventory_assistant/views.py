@@ -37,6 +37,8 @@ class ConfigView(APIView):
             "FORECASTING_ENABLED",
             "DEFAULT_FORECASTING_HORIZON",
             "USAGE_HISTORY_DAYS",
+            "FORECAST_METHOD",
+            "DEFAULT_LEAD_TIME",
             "MINIMUM_STOCK_THRESHOLD",
             "STOCKOUT_ALERT_ENABLED",
         )
@@ -81,7 +83,7 @@ class AnalysisRunView(RetrieveAPIView):
 
 
 class AnalysisResultsView(ListAPIView):
-    """List the results of a run, with the parts which will run out soonest first."""
+    """List the results of a run: parts which need ordering first, then the soonest to run out."""
 
     pagination_class = AnalysisPagination
     permission_classes = [InventoryAnalysisPermission]
@@ -95,5 +97,9 @@ class AnalysisResultsView(ListAPIView):
         selected = {key: value for key, value in filters.validated_data.items() if value is not None}
 
         return run.results.filter(**selected).order_by(
-            F("days_until_stockout").asc(nulls_last=True), "-low_stock", "part_name", "pk"
+            F("needs_ordering").desc(nulls_last=True),
+            F("days_until_stockout").asc(nulls_last=True),
+            "-low_stock",
+            "part_name",
+            "pk",
         )

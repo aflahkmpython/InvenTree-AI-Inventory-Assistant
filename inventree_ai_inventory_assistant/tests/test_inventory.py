@@ -7,8 +7,10 @@ from django.utils import timezone
 
 from audit.models import AuditLogEntry
 from build.models import Build, BuildItem
-from company.models import Company
+from company.models import Company, SupplierPart
 from InvenTree.unit_test import InvenTreeTestCase
+from order.models import PurchaseOrder, PurchaseOrderLineItem
+from order.status_codes import PurchaseOrderStatus
 from part.models import BomItem, Part
 from stock.models import StockItem, StockLocation
 
@@ -28,8 +30,9 @@ class InventoryServiceTest(InvenTreeTestCase):
         return StockItem.objects.create(part=part, quantity=quantity, location=self.location, **kwargs)
 
     def usage(self, part=None, days=90):
-        usage = service.usage_by_part(timezone.now() - timedelta(days=days))
-        return usage.get((part or self.part).pk, 0)
+        now = timezone.now()
+        usage = service.usage_by_day(now - timedelta(days=days), now)
+        return sum(quantities.get((part or self.part).pk, 0) for quantities in usage.values())
 
     def test_removed(self):
         self.item.take_stock(30, self.user)
@@ -87,6 +90,16 @@ class InventoryServiceTest(InvenTreeTestCase):
         self.assertEqual(self.usage(days=90), 30)
         self.assertEqual(self.usage(days=30), 0)
 
+    def test_usage_by_day(self):
+        now = timezone.now()
+        for days, quantity in [(0, 1), (0, 2), (5, 4)]:
+            self.item.take_stock(quantity, self.user)
+            AuditLogEntry.objects.filter(pk=AuditLogEntry.objects.latest("pk").pk).update(
+                timestamp=now - timedelta(days=days, hours=1)
+            )
+        usage = service.usage_by_day(now - timedelta(days=90), now)
+        self.assertEqual(usage, {0: {self.part.pk: 3}, 5: {self.part.pk: 4}})
+
     def test_used_quantity(self):
         consumed, removed = 57, 12
         for event, changes, data, expected in [
@@ -101,6 +114,47 @@ class InventoryServiceTest(InvenTreeTestCase):
         ]:
             with self.subTest(event=event, changes=changes, data=data):
                 self.assertEqual(service.used_quantity(event, changes, data), expected)
+
+    def add_supplier_part(self, part=None, sku="SKU", **kwargs):
+        supplier, _ = Company.objects.get_or_create(name="Supplier", is_supplier=True)
+        return SupplierPart.objects.create(part=part or self.part, supplier=supplier, SKU=sku, **kwargs)
+
+    def test_incoming(self):
+        single = self.add_supplier_part()
+        pack = self.add_supplier_part(sku="PACK", pack_quantity="10")
+
+        for number, (status, supplier_part, quantity, received) in enumerate([
+            (PurchaseOrderStatus.PENDING, single, 3, 0),
+            (PurchaseOrderStatus.PLACED, pack, 5, 2),
+            (PurchaseOrderStatus.ON_HOLD, single, 1, 0),
+            # Received in full, or more than was ordered
+            (PurchaseOrderStatus.PLACED, single, 4, 4),
+            (PurchaseOrderStatus.PLACED, single, 4, 9),
+            # Not open
+            (PurchaseOrderStatus.COMPLETE, single, 100, 0),
+            (PurchaseOrderStatus.CANCELLED, single, 100, 0),
+        ]):
+            order = PurchaseOrder.objects.create(supplier=single.supplier, reference=f"PO-{9000 + number}")
+            PurchaseOrderLineItem.objects.create(
+                order=order, part=supplier_part, quantity=quantity, received=received
+            )
+            # Lines cannot be added to an order which is already closed
+            PurchaseOrder.objects.filter(pk=order.pk).update(status=status.value)
+
+        self.assertEqual(service.incoming_by_part(), {self.part.pk: 34})
+        self.assertEqual(self.part.on_order, 34)
+
+    def test_order_multiples(self):
+        self.assertEqual(service.order_multiples(), {})
+        self.add_supplier_part(pack_quantity="25", multiple=4)
+        # Only the default supplier part is used
+        self.add_supplier_part(sku="OTHER", pack_quantity="7")
+        self.assertEqual(service.order_multiples(), {self.part.pk: 100})
+
+    def test_order_multiple_units(self):
+        wire = Part.objects.create(name="Wire", description="Test part", units="m")
+        self.add_supplier_part(part=wire, pack_quantity="100 ft")
+        self.assertAlmostEqual(service.order_multiples()[wire.pk], Decimal("30.48"))
 
     def test_stock_by_part(self):
         self.add_stock(self.part, 11)

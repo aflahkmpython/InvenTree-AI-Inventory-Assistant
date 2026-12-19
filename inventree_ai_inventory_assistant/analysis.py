@@ -1,5 +1,6 @@
 """Creation and execution of inventory analysis runs."""
 
+from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
 
@@ -11,13 +12,15 @@ import structlog
 # Note: The classes in 'models' are always accessed via the module, as InvenTree
 # replaces them when the plugin registry is reloaded
 from . import models
-from .forecasting import forecast_usage, observation_days
+from .forecasting import FORECAST_METHODS, forecast_usage, observation_days, recommend_order
 from .inventory_service import (
     analysed_parts,
     can_view_inventory,
     include_variants,
+    incoming_by_part,
+    order_multiples,
     stock_by_part,
-    usage_by_part,
+    usage_by_day,
     variant_parents,
 )
 
@@ -38,6 +41,8 @@ def create_run(plugin, user, overrides=None):
         "forecasting_enabled": plugin.get_setting("FORECASTING_ENABLED"),
         "horizon_days": plugin.get_setting("DEFAULT_FORECASTING_HORIZON"),
         "history_days": plugin.get_setting("USAGE_HISTORY_DAYS"),
+        "forecast_method": plugin.get_setting("FORECAST_METHOD"),
+        "lead_time_days": plugin.get_setting("DEFAULT_LEAD_TIME"),
         "minimum_stock_threshold": plugin.get_setting("MINIMUM_STOCK_THRESHOLD"),
         "stockout_alert_enabled": plugin.get_setting("STOCKOUT_ALERT_ENABLED"),
         "debug_logging_enabled": plugin.get_setting("DEBUG_LOGGING_ENABLED"),
@@ -118,15 +123,24 @@ def analyse(run):
     config = run.configuration
     forecasting = config["forecasting_enabled"]
     history_days = config["history_days"]
+    horizon_days = config["horizon_days"]
     default_minimum = Decimal(config["minimum_stock_threshold"])
+    # InvenTree does not record a lead time for supplier parts, so all parts share this value
+    lead_time_days = config["lead_time_days"]
 
     parents = variant_parents()
     stock = include_variants(stock_by_part(run.created_by), parents)
-    usage = {}
+    incoming = include_variants(incoming_by_part(), parents)
+    multiples = order_multiples()
+    usage = defaultdict(dict)  # {part_id: {days_ago: quantity}}
 
     if forecasting:
+        average = FORECAST_METHODS[config["forecast_method"]]
         since = run.started_at - timedelta(days=history_days)
-        usage = include_variants(usage_by_part(since), parents)
+
+        for days_ago, quantities in usage_by_day(since, run.started_at).items():
+            for part_id, quantity in include_variants(quantities, parents).items():
+                usage[part_id][days_ago] = quantity
 
     today = current_date()
     results = []
@@ -134,6 +148,7 @@ def analyse(run):
     for part in analysed_parts():
         in_stock = stock.get(part["pk"], Decimal(0))
         minimum = part["minimum_stock"] or default_minimum
+        on_order = incoming.get(part["pk"], Decimal(0))
 
         result = models.InventoryAnalysisResult(
             run=run,
@@ -144,21 +159,36 @@ def analyse(run):
             in_stock=in_stock,
             minimum_stock=minimum,
             low_stock=in_stock < minimum,
+            incoming_quantity=on_order,
+            lead_time_days=lead_time_days,
         )
 
         if forecasting:
             created = part["creation_date"]
             age = (today - created).days if created else None
-            consumed = usage.get(part["pk"], Decimal(0))
-            forecast = forecast_usage(
-                in_stock, consumed, observation_days(history_days, age), config["horizon_days"]
-            )
-            result.consumed = consumed
+            part_usage = usage.get(part["pk"], {})
+            daily = average(part_usage, observation_days(history_days, age))
+            forecast = forecast_usage(in_stock, daily, horizon_days)
+            result.consumed = sum(part_usage.values(), Decimal(0))
             result.average_daily_usage = forecast.average_daily_usage
             result.forecast_demand = forecast.forecast_demand
             result.projected_stock = forecast.projected_stock
             result.days_until_stockout = forecast.days_until_stockout
             result.stockout_risk = forecast.stockout_risk
+
+            reorder = recommend_order(
+                in_stock=in_stock,
+                incoming=on_order,
+                minimum_stock=minimum,
+                daily=daily,
+                lead_time_days=lead_time_days,
+                horizon_days=horizon_days,
+                order_multiple=multiples.get(part["pk"], Decimal(1)),
+                today=today,
+            )
+            result.recommended_order_quantity = reorder.recommended_quantity
+            result.order_by_date = reorder.order_by_date
+            result.needs_ordering = reorder.needs_ordering
 
         results.append(result)
 
@@ -166,6 +196,7 @@ def analyse(run):
         "parts_analysed": len(results),
         "low_stock": sum(result.low_stock for result in results),
         "stockout_risk": sum(result.stockout_risk for result in results) if forecasting else None,
+        "needs_ordering": sum(result.needs_ordering for result in results) if forecasting else None,
         # If the audit log is disabled then stock usage is not being recorded
         "usage_recorded": bool(get_global_setting("AUDIT_LOG_ENABLED")),
     }

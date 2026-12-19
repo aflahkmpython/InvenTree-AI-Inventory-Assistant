@@ -1,13 +1,14 @@
 # InvenTree AI Inventory Assistant
 
-A plugin for InvenTree (1.7.7 or later) which reports low stock, and forecasts which parts are going to run out.
+A plugin for InvenTree (1.7.7 or later) which reports low stock, forecasts which parts are going to run out, and recommends what to order.
 
 An *analysis run* takes a snapshot of every active, non-virtual part:
 
 - **Low stock:** stock is below the part's minimum, or below a default minimum if the part has none.
 - **Stockout forecast** (optional): average daily usage is calculated from recorded stock usage, and projected over the forecast horizon.
+- **Reorder recommendation** (with the forecast): how much of each part to order, and by when, allowing for lead time and open purchase orders.
 
-Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock, parts or orders.
+Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock or parts, and never creates or modifies orders.
 
 ## Getting started
 
@@ -17,7 +18,7 @@ See [installation](docs/installation.md). Then, using an InvenTree API token:
 API=https://inventree.example.com/plugin/ai-inventory-assistant/api/v1
 
 curl -X POST -H "Authorization: Token $TOKEN" $API/analysis-runs/
-curl -H "Authorization: Token $TOKEN" "$API/analysis-runs/1/results/?stockout_risk=true"
+curl -H "Authorization: Token $TOKEN" "$API/analysis-runs/1/results/?needs_ordering=true"
 ```
 
 ## API
@@ -31,19 +32,35 @@ All paths are relative to `/plugin/ai-inventory-assistant/api/v1/`. Authenticate
 | `GET analysis-runs/` | Your runs, newest first. Staff see the runs of all users |
 | `POST analysis-runs/` | Start a run |
 | `GET analysis-runs/<id>/` | Status and summary of a run |
-| `GET analysis-runs/<id>/results/` | Result for each part, soonest stockout first. Filter with `low_stock` and `stockout_risk` |
+| `GET analysis-runs/<id>/results/` | Result for each part: those which need ordering first, then the soonest stockout. Filter with `needs_ordering`, `low_stock` and `stockout_risk` |
 
 Lists accept `page` and `page_size` (up to 100). The `analysis-runs` endpoints require permission to view both parts and stock.
 
-`POST` accepts optional `horizon_days`, `history_days` and `minimum_stock_threshold` values, which replace the settings for that run. The run is executed by the InvenTree background worker, so poll it until its status is `completed` or `failed`. If no worker is running, it is executed before the response is returned.
+`POST` accepts optional `horizon_days`, `history_days`, `forecast_method`, `lead_time_days` and `minimum_stock_threshold` values, which replace the settings for that run. The run is executed by the InvenTree background worker, so poll it until its status is `completed` or `failed`. If no worker is running, it is executed before the response is returned.
+
+### Reorder recommendations
+
+Each result includes:
+
+| Field | Description |
+| --- | --- |
+| `incoming_quantity` | Quantity still to be received on open purchase orders, including pending orders and those on hold |
+| `lead_time_days` | Lead time used for the part |
+| `recommended_order_quantity` | Quantity to order, in the units of the part (not packs). 0 if no order is required |
+| `order_by_date` | Latest date to order so that stock stays above the minimum. In the past if it is already too late, and null if the part has no usage |
+| `needs_ordering` | True if the part should be ordered now |
+
+The last three are null if forecasting is off. See [how they are calculated](docs/architecture.md#reorder-recommendations).
 
 ## Settings
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| Forecasting enabled | Off | Forecast demand. If off, only low stock is reported |
+| Forecasting enabled | Off | Forecast demand. If off, only low stock and incoming quantities are reported |
 | Forecast horizon | 30 days | How far ahead to forecast |
 | Usage history | 90 days | Period over which usage is averaged |
+| Forecast method | Simple moving average | How usage is averaged. The weighted moving average gives recent usage more weight |
+| Default lead time | 14 days | Time between ordering a part and receiving it |
 | Minimum stock threshold | 10 | Minimum for parts which do not specify their own. 0 disables it |
 | Stockout alerts enabled | On | Notify the user who started a run if parts are forecast to run out |
 | Automatic purchasing | Off | Not implemented, and has no effect |
@@ -51,7 +68,10 @@ Lists accept `page` and `page_size` (up to 100). The `analysis-runs` endpoints r
 
 ## Known limitations
 
-- Forecasts use a simple moving average. They do not account for trends, seasons or incoming orders.
+- Forecasts use a moving average, and do not account for trends or seasons.
+- The stockout forecast (`stockout_risk` and `days_until_stockout`) does not include incoming orders. The reorder recommendations do, and assume that they arrive in time.
+- InvenTree 1.7.7 does not record supplier lead times, so the same lead time is used for every part.
+- Parts which are built rather than purchased also get recommendations. Open build orders are not counted as incoming.
 - OAuth2 token access is untested.
 - Automatic purchasing is not implemented.
 

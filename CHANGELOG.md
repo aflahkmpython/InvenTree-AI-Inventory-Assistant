@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- Added reorder recommendations to the results of analysis runs: incoming quantity, lead time, recommended order quantity, order-by date, and whether the part needs ordering now. Recommendations require forecasting to be enabled.
+- Added a `needs_ordering` filter for results, and a `needs_ordering` count in the summary of each run.
+- Results now list parts which need ordering first.
+- Added the "Default lead time" setting (14 days).
+- Added the "Forecast method" setting, with an optional weighted moving average. The simple moving average remains the default.
+- `POST analysis-runs/` accepts `lead_time_days` and `forecast_method`.
+
+This version includes a database migration: run `invoke migrate` after upgrading. The new fields are null for existing results.
+
 ## 0.2.0
 
 - Fixed the plugin failing to load in InvenTree 1.7.7, as its models were imported before it was registered as an app.

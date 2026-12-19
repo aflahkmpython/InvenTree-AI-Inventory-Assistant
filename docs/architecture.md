@@ -6,8 +6,8 @@
 | `views.py`, `serializers.py`, `permissions.py` | API |
 | `analysis.py` | Creates and executes runs, and sends notifications |
 | `tasks.py` | Entry point for the background worker |
-| `inventory_service.py` | All access to InvenTree parts, stock and usage. Read-only |
-| `forecasting.py` | Forecast arithmetic. Does not depend on InvenTree or Django |
+| `inventory_service.py` | All access to InvenTree parts, stock, usage and purchasing data. Read-only |
+| `forecasting.py` | Forecast and reorder arithmetic. Does not depend on InvenTree or Django |
 | `models.py` | `InventoryAnalysisRun`, and an `InventoryAnalysisResult` for each part |
 
 ## Life of a run
@@ -29,11 +29,44 @@
 
 Moves, splits, merges and stock counts do not. Returned stock is not deducted from usage.
 
-**Average daily usage** is usage divided by the number of days of history. For a part created during that period, it is divided by the age of the part instead, with a minimum of 7 days.
+**Average daily usage** is calculated over the days of history. For a part created during that period, the age of the part is used instead, with a minimum of 7 days. The "Forecast method" setting selects how usage is averaged over those *N* days:
+
+- **Simple moving average** (default): total usage divided by *N*. Every day counts the same. It is steady, and best for parts with regular or occasional usage, but slow to respond if usage changes.
+- **Weighted moving average**: each day's usage is multiplied by a weight, and the total is divided by the sum of the weights. The weight falls linearly from *N* for the most recent 24 hours to 1 for the oldest. It responds sooner if usage changes, but a single large withdrawal has more effect while it is recent.
+
+For example, if a part was not used for 60 days, and then 3 per day for 30 days, the simple average over 90 days is 1 per day and the weighted average is 1.66 per day. Both methods give the same result if usage is constant.
 
 **Stockout risk** is set if projected demand over the horizon is at least the current stock. A part without any recorded usage is never at risk, but can still be low on stock.
 
-Forecasts assume that usage continues at the same rate. They do not allow for trends, seasons, open orders or incoming deliveries. Usage is missing if the audit log is disabled (shown by `usage_recorded` in the run summary), or if old entries are deleted before the end of the history period.
+Forecasts assume that usage continues at the same rate. They do not allow for trends, seasons, open orders or incoming deliveries (although the reorder recommendations below do include incoming deliveries). Usage is missing if the audit log is disabled (shown by `usage_recorded` in the run summary), or if old entries are deleted before the end of the history period.
+
+### Reorder recommendations
+
+Recommendations are only advice: the plugin does not create purchase orders. Except for the incoming quantity and lead time, they require forecasting to be enabled.
+
+**Incoming quantity** is the "on order" quantity shown by InvenTree: the outstanding quantity on purchase orders which are pending, placed or on hold, converted from packs to the units of the part. As with stock, a template part includes its variants, which the InvenTree figure does not.
+
+**Lead time** is the "Default lead time" setting for every part, as InvenTree 1.7.7 has no lead time field for supplier parts.
+
+**Recommended order quantity** is:
+
+```
+average daily usage × (lead time + forecast horizon) + minimum stock − current stock − incoming quantity
+```
+
+It is never below 0. It is rounded up to a multiple of the pack quantity × order multiple of the part's default (primary) supplier part, or to a whole number if the part has no supplier part. InvenTree has no separate minimum order quantity. Minimum stock is the part's own minimum, or the "Minimum stock threshold" setting if it has none.
+
+**Order-by date** is the latest date to order so that stock does not fall below the minimum:
+
+```
+today + (current stock + incoming quantity − minimum stock) ÷ average daily usage − lead time
+```
+
+The number of days is rounded down. If stock is already below the minimum then it counts as 0 days, so the date is the lead time before today. It is null if the part has no usage.
+
+**Needs ordering** is set if the recommended quantity is above 0, and the order-by date is today or earlier. A part without usage needs ordering if its stock, including incoming stock, is below the minimum.
+
+Incoming stock is assumed to arrive in time: expected delivery dates are not considered. A template and its variants each have a recommendation for the same demand, so order for one or the other, and not both.
 
 ## InvenTree constraints
 

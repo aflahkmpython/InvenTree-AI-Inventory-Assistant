@@ -1,4 +1,4 @@
-"""Read-only access to InvenTree's parts, stock levels and stock usage."""
+"""Read-only access to InvenTree's parts, stock levels, stock usage and purchasing data."""
 
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
@@ -7,6 +7,8 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Sum
 
 from audit.models import AuditLogEntry
+from company.models import SupplierPart
+from part.filters import annotate_on_order_quantity
 from part.models import Part
 from stock.models import StockItem
 from stock.status_codes import StockHistoryCode
@@ -72,23 +74,55 @@ def used_quantity(event_type, changes, additional_data):
     return quantity if quantity.is_finite() and quantity > 0 else Decimal(0)
 
 
-def usage_by_part(since):
-    """Return {part_id: quantity} for all stock used since the provided time."""
+def incoming_by_part():
+    """Return {part_id: quantity} for the outstanding quantity on open purchase orders.
+
+    This is the 'on order' quantity shown by InvenTree, in the units of the part.
+    """
+    return dict(
+        Part.objects.annotate(incoming=annotate_on_order_quantity())
+        .filter(incoming__gt=0)
+        .order_by()
+        .values_list("pk", "incoming")
+    )
+
+
+def order_multiples():
+    """Return {part_id: quantity} for parts which have a default (primary) supplier part.
+
+    The quantity to order must be a multiple of this value, which is in the units of the part.
+    The 'multiple' of a supplier part is a number of packs, as purchase orders are.
+    """
+    rows = (
+        SupplierPart.objects.filter(primary=True)
+        .order_by()
+        .values_list("part_id", "pack_quantity_native", "multiple")
+    )
+    return {part_id: (pack or 1) * Decimal(multiple or 1) for part_id, pack, multiple in rows}
+
+
+def usage_by_day(since, until):
+    """Return {days_ago: {part_id: quantity}} for all stock used during the provided period.
+
+    'days_ago' is the number of whole days between the usage and the end of the period.
+    """
     entries = (
         AuditLogEntry.objects.filter(
             content_type=ContentType.objects.get_for_model(StockItem),
             parent_content_type=ContentType.objects.get_for_model(Part),
             event_type__in=[int(code) for code in USAGE_EVENTS],
             timestamp__gte=since,
+            timestamp__lte=until,
         )
         .order_by()
-        .values_list("parent_object_pk", "event_type", "changes", "additional_data")
+        .values_list("parent_object_pk", "timestamp", "event_type", "changes", "additional_data")
     )
 
-    usage = defaultdict(Decimal)
+    usage = defaultdict(lambda: defaultdict(Decimal))
 
-    for part_pk, event_type, changes, additional_data in entries.iterator(chunk_size=2000):
-        usage[int(part_pk)] += used_quantity(event_type, changes, additional_data)
+    for part_pk, timestamp, event_type, changes, additional_data in entries.iterator(chunk_size=2000):
+        quantity = used_quantity(event_type, changes, additional_data)
+        usage[(until - timestamp).days][int(part_pk)] += quantity
 
     return dict(usage)
 

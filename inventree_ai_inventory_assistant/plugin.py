@@ -13,7 +13,7 @@ class AIInventoryAssistantPlugin(AppMixin, SettingsMixin, UrlsMixin, InvenTreePl
     NAME = "AI Inventory Assistant"
     SLUG = "ai-inventory-assistant"
     TITLE = "InvenTree AI Inventory Assistant"
-    DESCRIPTION = "Low stock analysis and stockout forecasting"
+    DESCRIPTION = "Low stock analysis, stockout forecasting and reorder recommendations"
     VERSION = __version__
     AUTHOR = "Aflah KM"
     LICENSE = "MIT"
@@ -39,6 +39,19 @@ class AIInventoryAssistantPlugin(AppMixin, SettingsMixin, UrlsMixin, InvenTreePl
             "default": 90,
             "units": "days",
             "validator": DAYS_VALIDATOR,
+        },
+        "FORECAST_METHOD": {
+            "name": "Forecast method",
+            "description": "How daily usage is averaged. The weighted average gives recent usage more weight",
+            "choices": [("simple", "Simple moving average"), ("weighted", "Weighted moving average")],
+            "default": "simple",
+        },
+        "DEFAULT_LEAD_TIME": {
+            "name": "Default lead time",
+            "description": "Number of days between ordering a part and receiving it",
+            "default": 14,
+            "units": "days",
+            "validator": [int, MinValueValidator(0), MaxValueValidator(MAX_DAYS)],
         },
         "MINIMUM_STOCK_THRESHOLD": {
             "name": "Minimum stock threshold",
