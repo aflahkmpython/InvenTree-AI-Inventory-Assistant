@@ -34,6 +34,25 @@ class RunRequestSerializer(serializers.Serializer):
 
 
 class ResultSerializer(serializers.ModelSerializer):
+    """Supplier fields are null unless the 'show_suppliers' context is set."""
+
+    SUPPLIER_FIELDS = (
+        "suggested_supplier_id",
+        "suggested_supplier_name",
+        "suggested_supplier_part_sku",
+        "price_source",
+        "unit_price",
+        "total_price",
+        "currency",
+        "currency_conversion_failed",
+    )
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self.context.get("show_suppliers"):
+            data.update(dict.fromkeys(self.SUPPLIER_FIELDS))
+        return data
+
     class Meta:
         model = models.InventoryAnalysisResult
         fields = (
@@ -58,11 +77,20 @@ class ResultSerializer(serializers.ModelSerializer):
             "needs_ordering",
             "needs_building",
             "recommended_action",
+            "suggested_supplier_id",
+            "suggested_supplier_name",
+            "suggested_supplier_part_sku",
+            "price_source",
+            "unit_price",
+            "total_price",
+            "currency",
+            "currency_conversion_failed",
         )
         read_only_fields = fields
 
 
 class ResultFilterSerializer(serializers.Serializer):
+    supplier = serializers.IntegerField(min_value=1, required=False)
     low_stock = serializers.BooleanField(required=False, allow_null=True, default=None)
     stockout_risk = serializers.BooleanField(required=False, allow_null=True, default=None)
     needs_ordering = serializers.BooleanField(required=False, allow_null=True, default=None)

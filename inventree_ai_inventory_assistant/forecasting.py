@@ -83,7 +83,8 @@ def forecast_usage(in_stock: Decimal, daily: Decimal, horizon_days: int) -> Fore
 
 @dataclass(frozen=True)
 class Reorder:
-    recommended_quantity: Decimal
+    # Before rounding up to the quantities which can be ordered
+    required_quantity: Decimal
     order_by_date: Optional[date]
     is_due: bool
 
@@ -114,7 +115,6 @@ def recommend_order(
     daily: Decimal,
     lead_time_days: int,
     horizon_days: int,
-    order_multiple: Decimal,
     today: date,
 ) -> Reorder:
     """Recommend how much to order (or build), and the latest date on which to do so.
@@ -123,7 +123,8 @@ def recommend_order(
     """
     # Stock which can be used before reaching the minimum
     spare = in_stock + incoming - minimum_stock
-    quantity = round_up_to_multiple(daily * (lead_time_days + horizon_days) - spare, order_multiple)
+    required = (daily * (lead_time_days + horizon_days) - spare).quantize(PRECISION)
+    required = max(required, Decimal(0))
 
     if daily > 0:
         # If stock is already below the minimum, this is the lead time before today
@@ -133,8 +134,8 @@ def recommend_order(
         order_by = None
 
     return Reorder(
-        recommended_quantity=quantity,
+        required_quantity=required,
         order_by_date=order_by,
         # Without usage, an order is only recommended if stock is already below the minimum
-        is_due=quantity > 0 and (order_by is None or order_by <= today),
+        is_due=required > 0 and (order_by is None or order_by <= today),
     )

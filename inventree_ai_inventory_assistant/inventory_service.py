@@ -2,17 +2,26 @@
 
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
+from functools import cache
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Sum
+from django.db.models import F, Sum
+
+from djmoney.contrib.exchange.exceptions import MissingRate
+from djmoney.contrib.exchange.models import convert_money
+from djmoney.money import Money
 
 from audit.models import AuditLogEntry
-from company.models import SupplierPart
+from company.models import SupplierPart, SupplierPriceBreak
+from order.models import PurchaseOrderLineItem
+from order.status_codes import PurchaseOrderStatusGroups
 from part.filters import annotate_on_order_quantity, annotate_scheduled_to_build_quantity
 from part.models import Part
 from stock.models import StockItem
 from stock.status_codes import StockHistoryCode
 from users.permissions import check_user_permission
+
+from .suppliers import Offer, Price
 
 # Stock history events which record stock being used.
 # Splits, moves, merges and stock counts are excluded, as they do not represent demand.
@@ -29,6 +38,14 @@ def can_view_inventory(user):
     """Return True if the user may view both parts and stock items."""
     return bool(user and user.is_authenticated) and all(
         check_user_permission(user, model, "view") for model in (Part, StockItem)
+    )
+
+
+def can_view_purchasing(user):
+    """Return True if the user may view supplier prices and purchase orders."""
+    return bool(user and user.is_authenticated) and all(
+        check_user_permission(user, model, "view")
+        for model in (SupplierPart, SupplierPriceBreak, PurchaseOrderLineItem)
     )
 
 
@@ -101,18 +118,79 @@ def incoming_by_build():
     )
 
 
-def order_multiples():
-    """Return {part_id: quantity} for parts which have a default (primary) supplier part.
+def supplier_offers():
+    """Return {part_id: [Offer]} for all supplier parts which can be purchased.
 
-    The quantity to order must be a multiple of this value, which is in the units of the part.
-    The 'multiple' of a supplier part is a number of packs, as purchase orders are.
+    Supplier parts are ignored if either the supplier part or the supplier is inactive.
     """
-    rows = (
-        SupplierPart.objects.filter(primary=True)
+    active = {"part__active": True, "part__supplier__active": True}
+
+    price_breaks = defaultdict(list)
+    for part_id, quantity, amount, currency in (
+        SupplierPriceBreak.objects.filter(**active, price__isnull=False)
         .order_by()
-        .values_list("part_id", "pack_quantity_native", "multiple")
-    )
-    return {part_id: (pack or 1) * Decimal(multiple or 1) for part_id, pack, multiple in rows}
+        .values_list("part_id", "quantity", "price", "price_currency")
+    ):
+        price_breaks[part_id].append((quantity, Price(amount, currency)))
+
+    # The most recent purchase is last, so replaces any others
+    purchases = {
+        part_id: Price(amount, currency)
+        for part_id, amount, currency in PurchaseOrderLineItem.objects.filter(
+            **active, order__status__in=PurchaseOrderStatusGroups.COMPLETE, purchase_price__isnull=False
+        )
+        .order_by(F("order__complete_date").asc(nulls_first=True), "order_id", "pk")
+        .values_list("part_id", "purchase_price", "purchase_price_currency")
+    }
+
+    offers = defaultdict(list)
+    for row in (
+        SupplierPart.objects.filter(active=True, supplier__active=True)
+        .order_by("pk")
+        .values(
+            "pk",
+            "part_id",
+            "supplier_id",
+            "supplier__name",
+            "SKU",
+            "primary",
+            "pack_quantity_native",
+            "multiple",
+            "base_cost",
+        )
+    ):
+        offers[row["part_id"]].append(
+            Offer(
+                supplier_part_id=row["pk"],
+                supplier_id=row["supplier_id"],
+                supplier_name=row["supplier__name"],
+                sku=row["SKU"],
+                is_default=row["primary"],
+                pack_quantity=row["pack_quantity_native"] or Decimal(1),
+                multiple=row["multiple"] or 1,
+                base_cost=row["base_cost"],
+                price_breaks=tuple(price_breaks.get(row["pk"], ())),
+                last_purchase=purchases.get(row["pk"]),
+            )
+        )
+
+    return dict(offers)
+
+
+def exchange_rates(target):
+    """Return a function which provides the exchange rate from a currency to the target currency.
+
+    It returns None if InvenTree has no exchange rate.
+    """
+
+    @cache
+    def get_rate(currency):
+        try:
+            return Decimal(convert_money(Money(1, currency), target).amount)
+        except MissingRate:
+            return None
+
+    return get_rate
 
 
 def parts_with_suppliers():

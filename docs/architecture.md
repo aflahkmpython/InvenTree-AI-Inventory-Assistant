@@ -8,6 +8,7 @@
 | `tasks.py` | Entry point for the background worker |
 | `inventory_service.py` | All access to InvenTree parts, stock, usage, purchasing and build data. Read-only |
 | `forecasting.py` | Forecast and reorder arithmetic. Does not depend on InvenTree or Django |
+| `suppliers.py` | Choice of supplier. Does not depend on InvenTree or Django |
 | `models.py` | `InventoryAnalysisRun`, and an `InventoryAnalysisResult` for each part |
 
 ## Life of a run
@@ -69,7 +70,7 @@ In the calculations below, **incoming** is the incoming quantity, plus the incom
 average daily usage × (lead time + forecast horizon) + minimum stock − current stock − incoming
 ```
 
-It is never below 0. For a part to purchase, it is rounded up to a multiple of the pack quantity × order multiple of its default (primary) supplier part. If there is none, or the part is built, it is rounded up to a whole number. InvenTree has no separate minimum order quantity. Minimum stock is the part's own minimum, or the "Minimum stock threshold" setting if it has none.
+It is never below 0. For a part to purchase, it is rounded up to a multiple of the pack quantity × order multiple of the [suggested supplier part](#supplier-suggestions). If there is none, or the part is built, it is rounded up to a whole number. InvenTree has no separate minimum order quantity. Minimum stock is the part's own minimum, or the "Minimum stock threshold" setting if it has none.
 
 **Order-by date** is the latest date to order so that stock does not fall below the minimum:
 
@@ -82,6 +83,38 @@ The number of days is rounded down. If stock is already below the minimum then i
 **Needs ordering** (for parts to purchase) and **needs building** (for parts to build) are set if the recommended quantity is above 0, and the order-by date is today or earlier. A part without usage is also due if its stock, including incoming stock, is below the minimum.
 
 Incoming stock is assumed to arrive in time: expected delivery dates are not considered. Open build orders for a part to purchase are not counted. If a build order is fulfilled externally, by a purchase order for the same part to build, then both are counted. A template and its variants each have a recommendation for the same demand, so order for one or the other, and not both.
+
+### Supplier suggestions
+
+A supplier is suggested for each part with a recommended action of `purchase`. Only the supplier parts of the part itself are considered, and not those of its variants. They are ignored if either the supplier part or the supplier is inactive.
+
+**Price source.** The first of these which applies to at least one supplier part is used:
+
+1. `price_break`: the price breaks of the supplier parts. Supplier parts without any are not considered.
+2. `last_purchase`: the price on the most recently completed purchase order, for each supplier part.
+3. `default_supplier`: the default (primary) supplier part, without a price. If that is inactive, there is no suggestion.
+
+**Total price.** For each supplier part, the quantity required is rounded up to whole packs and to the order multiple. InvenTree prices, and the quantities of price breaks, are per pack:
+
+```
+packs × price per pack + base cost
+```
+
+The price is that of the largest price break reached by the number of packs, or the smallest price break if none are reached. This is the same calculation as InvenTree uses for purchase orders. The supplier part with the lowest total price is suggested. If several are equal, the default supplier is preferred, and then the oldest supplier part.
+
+For example, 20 of a part are required. One supplier sells packs of 100 for 100.00, and another sells single parts for 1.50. The first has the lower unit price, but the second is suggested, as 30.00 is less than 100.00.
+
+**Unit price** is the price per pack divided by the pack quantity. It does not include the base cost.
+
+**Currencies.** Prices are converted to the InvenTree default currency, with the exchange rates in InvenTree. If there is no exchange rate for at least one of the prices then `currency_conversion_failed` is set, and:
+
+- if other prices can be converted, the cheapest of those is suggested
+- otherwise, if all prices have the same currency, they are compared in that currency
+- otherwise they cannot be compared, so the default supplier is preferred
+
+In the last two cases the price is shown in the currency of the supplier.
+
+**Permissions.** InvenTree requires the purchase order role to view supplier prices. Suggestions are stored with every run, but are only shown to users who have that role. This is checked for each request, as staff can see the runs of other users.
 
 ## InvenTree constraints
 

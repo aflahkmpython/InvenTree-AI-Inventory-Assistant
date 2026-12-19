@@ -1,6 +1,7 @@
 from django.db.models import F
 from django.shortcuts import get_object_or_404
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -10,6 +11,7 @@ from .analysis import create_run, start_run
 from .permissions import (
     AuthenticatedInventoryPermission,
     InventoryAnalysisPermission,
+    SupplierPermission,
     analysis_runs_for_user,
 )
 from .serializers import (
@@ -89,12 +91,23 @@ class AnalysisResultsView(ListAPIView):
     permission_classes = [InventoryAnalysisPermission]
     serializer_class = ResultSerializer
 
+    def can_view_suppliers(self):
+        return SupplierPermission().has_permission(self.request, self)
+
+    def get_serializer_context(self):
+        return {**super().get_serializer_context(), "show_suppliers": self.can_view_suppliers()}
+
     def get_queryset(self):
         run = get_object_or_404(analysis_runs_for_user(self.request.user), pk=self.kwargs["pk"])
 
         filters = ResultFilterSerializer(data=self.request.query_params.dict())
         filters.is_valid(raise_exception=True)
         selected = {key: value for key, value in filters.validated_data.items() if value is not None}
+
+        if "supplier" in selected:
+            if not self.can_view_suppliers():
+                raise PermissionDenied("Permission to view purchase orders is required")
+            selected["suggested_supplier_id"] = selected.pop("supplier")
 
         return run.results.filter(**selected).order_by(
             F("needs_ordering").desc(nulls_last=True),

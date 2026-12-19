@@ -18,19 +18,22 @@ from .forecasting import (
     observation_days,
     recommend_order,
     replenishment_action,
+    round_up_to_multiple,
 )
 from .inventory_service import (
     analysed_parts,
     can_view_inventory,
+    exchange_rates,
     include_variants,
     incoming_by_build,
     incoming_by_part,
-    order_multiples,
     parts_with_suppliers,
     stock_by_part,
+    supplier_offers,
     usage_by_day,
     variant_parents,
 )
+from .suppliers import suggest_supplier
 
 logger = structlog.get_logger("inventree")
 
@@ -122,6 +125,7 @@ def execute_run(run_id):
 
 def analyse(run):
     """Return a tuple of (results, summary) for the provided run."""
+    from common.currency import currency_code_default
     from common.settings import get_global_setting
     from InvenTree.helpers import current_date
 
@@ -140,11 +144,13 @@ def analyse(run):
     stock = include_variants(stock_by_part(run.created_by), parents)
     incoming = include_variants(incoming_by_part(), parents)
     building = include_variants(incoming_by_build(), parents)
-    multiples = order_multiples()
     supplied = parts_with_suppliers()
     usage = defaultdict(dict)  # {part_id: {days_ago: quantity}}
 
     if forecasting:
+        offers = supplier_offers()
+        currency = currency_code_default()
+        get_rate = exchange_rates(currency)
         average = FORECAST_METHODS[config["forecast_method"]]
         since = run.started_at - timedelta(days=history_days)
 
@@ -198,15 +204,19 @@ def analyse(run):
                 daily=daily,
                 lead_time_days=lead_time_days,
                 horizon_days=horizon_days,
-                # Supplier pack sizes do not apply to parts which are built
-                order_multiple=multiples.get(part["pk"], Decimal(1)) if purchased else Decimal(1),
                 today=today,
             )
-            result.recommended_order_quantity = reorder.recommended_quantity
+            required = reorder.required_quantity
+            result.recommended_order_quantity = round_up_to_multiple(required, Decimal(1))
             result.order_by_date = reorder.order_by_date
-            result.recommended_action = action if reorder.recommended_quantity > 0 else None
+            result.recommended_action = action if required > 0 else None
             result.needs_ordering = purchased and reorder.is_due
             result.needs_building = built and reorder.is_due
+
+            if purchased and required > 0:
+                suggestion = suggest_supplier(offers.get(part["pk"], []), required, currency, get_rate)
+                if suggestion:
+                    apply_suggestion(result, suggestion)
 
         results.append(result)
 
@@ -220,6 +230,19 @@ def analyse(run):
         "usage_recorded": bool(get_global_setting("AUDIT_LOG_ENABLED")),
     }
     return results, summary
+
+
+def apply_suggestion(result, suggestion):
+    # The recommended quantity is one which can be ordered from this supplier
+    result.recommended_order_quantity = suggestion.quantity
+    result.suggested_supplier_id = suggestion.offer.supplier_id
+    result.suggested_supplier_name = suggestion.offer.supplier_name
+    result.suggested_supplier_part_sku = suggestion.offer.sku
+    result.price_source = suggestion.price_source
+    result.unit_price = suggestion.unit_price
+    result.total_price = suggestion.total_price
+    result.currency = suggestion.currency
+    result.currency_conversion_failed = suggestion.conversion_failed
 
 
 def notify_user(run):

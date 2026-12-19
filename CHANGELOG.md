@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Added supplier suggestions for parts to purchase: the supplier with the lowest total cost, based on price breaks, pack size and order multiple. If no supplier has price breaks, the last purchase price is used, and otherwise the default supplier is suggested.
+- Added `suggested_supplier_id`, `suggested_supplier_name`, `suggested_supplier_part_sku`, `price_source`, `unit_price`, `total_price`, `currency` and `currency_conversion_failed` to results. They are null for users who do not have permission to view purchase orders.
+- Added a `supplier` filter for results, which requires permission to view purchase orders.
+- Changed `recommended_order_quantity` to be rounded up to the pack size and order multiple of the suggested supplier, rather than those of the default supplier. Inactive supplier parts are no longer used for this.
+
+This version includes a database migration: run `invoke migrate` after upgrading. The new fields are null for existing results.
+
 ## 0.3.2
 
 - Fixed parts being marked as needing building while a build order which covers the shortage is already open. The remaining quantity of open build orders (pending, in production or on hold) is now deducted from the quantity to build, and delays the order-by date.
