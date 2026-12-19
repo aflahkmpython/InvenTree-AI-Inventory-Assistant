@@ -1,20 +1,25 @@
 from django.db.models import F
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .analysis import create_run, start_run
+from .inventory_service import exchange_rates, local_date
 from .permissions import (
     AuthenticatedInventoryPermission,
     InventoryAnalysisPermission,
     SupplierPermission,
     analysis_runs_for_user,
 )
+from .renderers import ReportCSVRenderer
+from .reports import build_report
 from .serializers import (
+    PurchasingReportSerializer,
     ResultFilterSerializer,
     ResultSerializer,
     RunRequestSerializer,
@@ -43,6 +48,8 @@ class ConfigView(APIView):
             "DEFAULT_LEAD_TIME",
             "MINIMUM_STOCK_THRESHOLD",
             "STOCKOUT_ALERT_ENABLED",
+            "SCHEDULED_ANALYSIS_ENABLED",
+            "SCHEDULE_FREQUENCY",
         )
         return Response({key.lower(): self.plugin.get_setting(key) for key in keys})
 
@@ -117,3 +124,49 @@ class AnalysisResultsView(ListAPIView):
             "part_name",
             "pk",
         )
+
+
+class ReportUnavailable(APIException):
+    status_code = status.HTTP_409_CONFLICT
+
+
+class PurchasingReportView(APIView):
+    """The parts of a run which need ordering, grouped by supplier. Available as JSON or CSV."""
+
+    permission_classes = [InventoryAnalysisPermission, SupplierPermission]
+    renderer_classes = [JSONRenderer, ReportCSVRenderer]
+
+    def get(self, request, pk):
+        from common.currency import currency_code_default
+
+        run = get_object_or_404(analysis_runs_for_user(request.user), pk=pk)
+
+        # An empty report would suggest that nothing needs ordering
+        if run.status != run.Status.COMPLETED:
+            raise ReportUnavailable(f"The analysis is not complete (status: {run.status})")
+        if not run.configuration.get("forecasting_enabled"):
+            raise ReportUnavailable("Forecasting was not enabled for this analysis")
+
+        results = run.results.filter(recommended_action="purchase", needs_ordering=True).order_by(
+            F("order_by_date").asc(nulls_last=True), "part_name", "pk"
+        )
+        currency = currency_code_default()
+        run_date = local_date(run.completed_at)
+        report = {
+            "run_id": run.pk,
+            "run_date": run_date,
+            **build_report(results, currency, exchange_rates(currency)),
+        }
+
+        if request.accepted_renderer.format != ReportCSVRenderer.format:
+            return Response(PurchasingReportSerializer(report).data)
+
+        filename = f"purchasing-report-run-{run.pk}-{run_date}.csv"
+        return Response(report, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        if getattr(response, "exception", False):
+            # Errors are always JSON, as they are not a report
+            request.accepted_renderer = JSONRenderer()
+            request.accepted_media_type = JSONRenderer.media_type
+        return super().finalize_response(request, response, *args, **kwargs)

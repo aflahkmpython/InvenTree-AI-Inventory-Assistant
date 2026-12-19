@@ -11,7 +11,10 @@ class InventoryAnalysisRun(models.Model):
 
     id = models.BigAutoField(primary_key=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    # Null for scheduled runs, which do not belong to a user
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
@@ -21,6 +24,10 @@ class InventoryAnalysisRun(models.Model):
 
     def __str__(self):
         return f"Inventory analysis {self.pk} ({self.status})"
+
+    @property
+    def is_scheduled(self):
+        return self.created_by_id is None
 
 
 class InventoryAnalysisResult(models.Model):

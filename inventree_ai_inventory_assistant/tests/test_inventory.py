@@ -259,7 +259,7 @@ class InventoryServiceTest(InvenTreeTestCase):
         self.add_stock(self.part, 11)
         customer = Company.objects.create(name="Customer", is_customer=True)
         self.item.allocateToCustomer(customer, quantity=10, user=self.user)
-        self.assertEqual(service.stock_by_part(self.user)[self.part.pk], 101)
+        self.assertEqual(service.stock_by_part(service.stock_items_for_user(self.user))[self.part.pk], 101)
 
     def test_variants_match_inventree(self):
         template = Part.objects.create(name="Template", description="Test part", is_template=True)
@@ -270,7 +270,7 @@ class InventoryServiceTest(InvenTreeTestCase):
         self.add_stock(variant, 3)
         self.add_stock(template, 4)
 
-        totals = service.include_variants(service.stock_by_part(self.user), service.variant_parents())
+        totals = service.include_variants(service.stock_by_part(service.stock_items_for_user(self.user)), service.variant_parents())
 
         for part, expected in [(template, 7), (middle, 3), (variant, 3), (self.part, 100)]:
             self.assertEqual(totals[part.pk], expected)

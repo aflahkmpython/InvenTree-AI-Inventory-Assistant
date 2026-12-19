@@ -12,10 +12,12 @@ Requires InvenTree 1.7.7 or later, with plugins enabled (`INVENTREE_PLUGINS_ENAB
 
 Forecasting is off by default: turn on **Forecasting enabled** in the plugin settings. It also needs the InvenTree audit log to be enabled, as that is where stock usage is recorded.
 
+To start analysis runs automatically, see [scheduled analysis](../README.md#scheduled-analysis).
+
 ## Upgrading
 
 Install the new version, then repeat steps 4 and 5.
 
 ## Removing old runs
 
-Runs are kept until they are deleted, which can be done from the InvenTree admin interface. A user cannot be deleted while they have runs.
+Runs are kept until they are deleted, which can be done from the InvenTree admin interface. Scheduled runs are also kept. A user cannot be deleted while they have runs.

@@ -1,3 +1,4 @@
+from django.db.models import Q
 from InvenTree.permissions import IsAuthenticatedOrReadScope, OASTokenMixin, map_scope
 from rest_framework.permissions import BasePermission
 
@@ -32,8 +33,9 @@ class SupplierPermission(OASTokenMixin, BasePermission):
 
 
 def analysis_runs_for_user(user):
+    """Return the user's own runs and all scheduled runs, or every run for staff."""
     runs = models.InventoryAnalysisRun.objects.order_by("-created_at", "-pk")
 
     if user.is_staff or user.is_superuser:
         return runs
-    return runs.filter(created_by=user)
+    return runs.filter(Q(created_by=user) | Q(created_by=None))
