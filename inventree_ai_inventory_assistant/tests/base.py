@@ -1,3 +1,5 @@
+from django.core.cache import cache
+
 from djmoney.money import Money
 
 from common.settings import set_global_setting
@@ -9,6 +11,8 @@ from plugin.registry import registry
 from stock.models import StockItem
 
 SLUG = "ai-inventory-assistant"
+# Patched by name, as test_registry replaces the modules of the plugin
+ANALYSIS = "inventree_ai_inventory_assistant.analysis"
 
 
 class PluginTestCase(InvenTreeAPITestCase):
@@ -16,6 +20,8 @@ class PluginTestCase(InvenTreeAPITestCase):
 
     def setUp(self):
         super().setUp()
+        # Exchange rates are cached, so would otherwise be kept from earlier tests
+        cache.clear()
         registry.get_plugin_config(SLUG)  # Created if it does not exist
         # Saving the model would instead reload all plugins, for every test
         PluginConfig.objects.filter(key=SLUG).update(active=True)

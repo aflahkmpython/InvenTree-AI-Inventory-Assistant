@@ -18,7 +18,7 @@ from part.models import Part
 from stock.models import StockItem
 
 from .. import analysis, models
-from .base import PluginTestCase
+from .base import ANALYSIS, PluginTestCase
 
 BASE = "/plugin/ai-inventory-assistant/api/v1/"
 RUNS = BASE + "analysis-runs/"
@@ -410,14 +410,14 @@ class PluginAPITest(PluginTestCase):
         self.assertEqual(NotificationMessage.objects.filter(category="ai_inventory.stockout").count(), 1)
 
     def test_failure(self):
-        with mock.patch.object(analysis, "analyse", side_effect=ValueError("secret")):
+        with mock.patch(f"{ANALYSIS}.analyse", side_effect=ValueError("secret")):
             run = self.post(RUNS, {}).data
         self.assertEqual(run["status"], "failed")
         self.assertNotIn("secret", run["error_message"])
         self.assertIsNotNone(run["completed_at"])
 
     def test_notification_failure(self):
-        with mock.patch.object(analysis, "notify_user", side_effect=ValueError):
+        with mock.patch(f"{ANALYSIS}.notify_user", side_effect=ValueError):
             self.assertEqual(self.post(RUNS, {}).data["status"], "completed")
 
     def test_permission_revoked_before_execution(self):

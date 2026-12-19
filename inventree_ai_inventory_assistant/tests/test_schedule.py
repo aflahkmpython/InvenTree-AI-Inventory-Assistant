@@ -13,8 +13,8 @@ from common.models import NotificationMessage
 from django_q.models import Schedule
 from part.models import Part
 
-from .. import analysis, models
-from .base import PurchasingTestCase
+from .. import models
+from .base import ANALYSIS, PurchasingTestCase
 
 RUNS = "/plugin/ai-inventory-assistant/api/v1/analysis-runs/"
 CATEGORY = "ai_inventory.purchasing"
@@ -93,7 +93,7 @@ class ScheduledAnalysisTest(PurchasingTestCase):
         self.assertEqual(self.run_task(), 2)
 
     def test_failed_run_is_repeated(self):
-        with mock.patch.object(analysis, "analyse", side_effect=ValueError):
+        with mock.patch(f"{ANALYSIS}.analyse", side_effect=ValueError):
             self.assertEqual(self.run_task(), 1)
         self.assertFalse(self.messages().exists())
         self.assertEqual(self.run_task(), 2)
