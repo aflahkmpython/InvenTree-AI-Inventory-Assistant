@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+- The package now includes its author, keywords and project links, and the links to the documentation work on PyPI.
+- Added instructions for installing the plugin from PyPI, with pip or from InvenTree.
+
+There are no changes to the plugin itself, and no database migration.
+
 ## 0.5.0
 
 - Added a purchasing report for each analysis run, at `analysis-runs/<id>/purchasing-report/`: the parts which need ordering, grouped by suggested supplier, with a subtotal for each supplier and a grand total. Add `?format=csv` to download it as CSV. It requires permission to view purchase orders.
