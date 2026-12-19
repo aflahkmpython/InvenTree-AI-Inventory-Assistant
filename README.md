@@ -6,7 +6,7 @@ An *analysis run* takes a snapshot of every active, non-virtual part:
 
 - **Low stock:** stock is below the part's minimum, or below a default minimum if the part has none.
 - **Stockout forecast** (optional): average daily usage is calculated from recorded stock usage, and projected over the forecast horizon.
-- **Reorder recommendation** (with the forecast): how much of each part to purchase or build, and by when, allowing for lead time and open purchase orders.
+- **Reorder recommendation** (with the forecast): how much of each part to purchase or build, and by when, allowing for lead time, open purchase orders and open build orders.
 
 Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock or parts, and never creates or modifies purchase orders or build orders.
 
@@ -45,6 +45,7 @@ Each result includes:
 | Field | Description |
 | --- | --- |
 | `incoming_quantity` | Quantity still to be received on open purchase orders, including pending orders and those on hold |
+| `incoming_build_quantity` | For parts to build, the quantity still to be completed on open build orders, including pending orders and those on hold. Null for other parts |
 | `lead_time_days` | Lead time used for the part |
 | `recommended_action` | `purchase` or `build`, and null if nothing is needed. It may be set before the part is due |
 | `recommended_order_quantity` | Quantity to purchase or build, in the units of the part (not packs). 0 if nothing is needed |
@@ -52,7 +53,7 @@ Each result includes:
 | `needs_ordering` | True if the part should be purchased now |
 | `needs_building` | True if the part should be built now |
 
-All except the first two are null if forecasting is off. See [how they are calculated](docs/architecture.md#reorder-recommendations).
+All except the first three are null if forecasting is off. See [how they are calculated](docs/architecture.md#reorder-recommendations).
 
 ## Settings
 
@@ -71,9 +72,10 @@ All except the first two are null if forecasting is off. See [how they are calcu
 ## Known limitations
 
 - Forecasts use a moving average, and do not account for trends or seasons.
-- The stockout forecast (`stockout_risk` and `days_until_stockout`) does not include incoming orders. The reorder recommendations do, and assume that they arrive in time.
+- The stockout forecast (`stockout_risk` and `days_until_stockout`) does not include incoming purchase orders or build orders. The reorder recommendations do, and assume that they arrive in time.
 - InvenTree 1.7.7 does not record supplier lead times, so the same lead time is used for every part.
-- Open build orders are not counted as incoming, so a part may be marked as needing building while a build is in progress. The default lead time is also used as the build time.
+- The default lead time is also used as the build time.
+- Open build orders are only counted for parts to build. They do not reduce the recommendation for a part to purchase.
 - OAuth2 token access is untested.
 - Automatic purchasing is not implemented.
 

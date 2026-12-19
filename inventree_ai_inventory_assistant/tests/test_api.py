@@ -10,6 +10,7 @@ from django.utils import timezone
 from audit.models import AuditLogEntry
 from common.models import NotificationMessage
 from build.models import Build
+from build.status_codes import BuildStatus
 from company.models import Company, SupplierPart
 from InvenTree.helpers import current_date
 from order.models import PurchaseOrder, PurchaseOrderLineItem
@@ -209,6 +210,86 @@ class PluginAPITest(PluginTestCase):
         self.assertFalse(later["needs_building"])
         self.assertEqual(later["order_by_date"], str(current_date() + timedelta(days=21)))
         self.assertEqual(run["summary"]["needs_building"], 0)
+
+    def add_board(self, **kwargs):
+        """Add a part which is built, with 4 in stock and a minimum of 10."""
+        flags = {"purchaseable": False, "assembly": True, **kwargs}
+        return self.add_part("Board", stock=4, minimum_stock=10, **flags)
+
+    def add_build(self, part, quantity, status=BuildStatus.PRODUCTION):
+        build = Build.objects.create(part=part, quantity=quantity, reference="BO-9999")
+        Build.objects.filter(pk=build.pk).update(status=status.value)
+        build.refresh_from_db()
+        return build
+
+    def check_board(self, building, quantity):
+        """Check the incoming build quantity, and the quantity which is still to be built."""
+        run = self.post(RUNS, {}).data
+        board = self.results(run)["Board"]
+        self.assertEqual(float(board["incoming_build_quantity"]), building)
+        self.assertEqual(float(board["recommended_order_quantity"]), quantity)
+        self.assertEqual(board["recommended_action"], "build" if quantity else None)
+        self.assertIs(board["needs_building"], quantity > 0)
+        self.assertEqual(run["summary"]["needs_building"], int(quantity > 0))
+        return board
+
+    def test_no_build_orders(self):
+        self.add_board()
+        self.check_board(building=0, quantity=6)
+
+    def test_build_order_covers_shortage(self):
+        board = self.add_board()
+        build = self.add_build(board, 6)
+        for status in (BuildStatus.PENDING, BuildStatus.PRODUCTION, BuildStatus.ON_HOLD):
+            with self.subTest(status=status):
+                Build.objects.filter(pk=build.pk).update(status=status.value)
+                self.check_board(building=6, quantity=0)
+
+    def test_build_order_covers_part_of_shortage(self):
+        self.add_build(self.add_board(), 2)
+        self.check_board(building=2, quantity=4)
+
+    def test_partly_completed_build_order(self):
+        build = self.add_build(self.add_board(), 5)
+        output = build.create_build_output(3, user=self.user)[0]
+        # An output which is in production is not yet in stock
+        self.assertEqual(float(self.check_board(building=5, quantity=1)["in_stock"]), 4)
+
+        build.complete_build_output(output, self.user)
+        # Completed outputs are in stock, and are not counted twice
+        self.assertEqual(float(self.check_board(building=2, quantity=1)["in_stock"]), 7)
+
+    def test_closed_build_order(self):
+        build = self.add_build(self.add_board(), 100)
+        for status in (BuildStatus.CANCELLED, BuildStatus.COMPLETE):
+            with self.subTest(status=status):
+                Build.objects.filter(pk=build.pk).update(status=status.value)
+                self.check_board(building=0, quantity=6)
+
+    def test_build_order_delays_the_date(self):
+        # 1 per day, with 5 to use before reaching the minimum, and 20 more being built
+        part = self.add_part("Later", stock=105, used=90, minimum_stock=10, purchaseable=False, assembly=True)
+        self.add_build(part, 20)
+        later = self.results(self.post(RUNS, {}).data)["Later"]
+        self.assertEqual(later["order_by_date"], str(current_date() + timedelta(days=25 - 14)))
+        self.assertEqual(float(later["recommended_order_quantity"]), 44 + 10 - 15 - 20)
+        self.assertFalse(later["needs_building"])
+
+    def test_build_orders_do_not_affect_purchases(self):
+        board = self.add_board(purchaseable=True)
+        self.add_supplier_part(board)
+        self.add_build(board, 100)
+        result = self.results(self.post(RUNS, {}).data)["Board"]
+        self.assertIsNone(result["incoming_build_quantity"])
+        self.assertEqual(result["recommended_action"], "purchase")
+        self.assertEqual(float(result["recommended_order_quantity"]), 6)
+
+    def test_build_orders_without_forecasting(self):
+        self.plugin.set_setting("FORECASTING_ENABLED", False)
+        self.add_build(self.add_board(), 6)
+        result = self.results(self.post(RUNS, {}).data)["Board"]
+        self.assertEqual(float(result["incoming_build_quantity"]), 6)
+        self.assertIsNone(result["needs_building"])
 
     def test_recommended_action_filter(self):
         self.add_part("Board", stock=1, purchaseable=False, assembly=True)

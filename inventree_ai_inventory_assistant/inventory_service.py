@@ -1,4 +1,4 @@
-"""Read-only access to InvenTree's parts, stock levels, stock usage and purchasing data."""
+"""Read-only access to InvenTree's parts, stock levels, stock usage, purchasing and build data."""
 
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
@@ -8,7 +8,7 @@ from django.db.models import Sum
 
 from audit.models import AuditLogEntry
 from company.models import SupplierPart
-from part.filters import annotate_on_order_quantity
+from part.filters import annotate_on_order_quantity, annotate_scheduled_to_build_quantity
 from part.models import Part
 from stock.models import StockItem
 from stock.status_codes import StockHistoryCode
@@ -84,6 +84,20 @@ def incoming_by_part():
         .filter(incoming__gt=0)
         .order_by()
         .values_list("pk", "incoming")
+    )
+
+
+def incoming_by_build():
+    """Return {part_id: quantity} for the remaining quantity of open build orders.
+
+    This is the 'scheduled to build' quantity calculated by InvenTree. Outputs which have already
+    been completed are not included, as they are in stock.
+    """
+    return dict(
+        Part.objects.annotate(building=annotate_scheduled_to_build_quantity())
+        .filter(building__gt=0)
+        .order_by()
+        .values_list("pk", "building")
     )
 
 
