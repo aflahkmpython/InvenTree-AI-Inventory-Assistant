@@ -42,11 +42,22 @@ Forecasts assume that usage continues at the same rate. They do not allow for tr
 
 ### Reorder recommendations
 
-Recommendations are only advice: the plugin does not create purchase orders. Except for the incoming quantity and lead time, they require forecasting to be enabled.
+Recommendations are only advice: the plugin does not create purchase orders or build orders. Except for the incoming quantity and lead time, they require forecasting to be enabled.
+
+**Recommended action** depends on the "purchaseable" and "assembly" options of the part:
+
+| Purchaseable | Assembly | Action |
+| --- | --- | --- |
+| Yes | No | `purchase` |
+| No | Yes | `build` |
+| Yes | Yes | `purchase` if the part has a supplier part, otherwise `build` |
+| No | No | None: the part is never marked as needing ordering or building |
+
+It is null if the recommended quantity is 0.
 
 **Incoming quantity** is the "on order" quantity shown by InvenTree: the outstanding quantity on purchase orders which are pending, placed or on hold, converted from packs to the units of the part. As with stock, a template part includes its variants, which the InvenTree figure does not.
 
-**Lead time** is the "Default lead time" setting for every part, as InvenTree 1.7.7 has no lead time field for supplier parts.
+**Lead time** is the "Default lead time" setting for every part, as InvenTree 1.7.7 has no lead time field for supplier parts. It is also used for parts which are built.
 
 **Recommended order quantity** is:
 
@@ -54,7 +65,7 @@ Recommendations are only advice: the plugin does not create purchase orders. Exc
 average daily usage × (lead time + forecast horizon) + minimum stock − current stock − incoming quantity
 ```
 
-It is never below 0. It is rounded up to a multiple of the pack quantity × order multiple of the part's default (primary) supplier part, or to a whole number if the part has no supplier part. InvenTree has no separate minimum order quantity. Minimum stock is the part's own minimum, or the "Minimum stock threshold" setting if it has none.
+It is never below 0. For a part to purchase, it is rounded up to a multiple of the pack quantity × order multiple of its default (primary) supplier part. If there is none, or the part is built, it is rounded up to a whole number. InvenTree has no separate minimum order quantity. Minimum stock is the part's own minimum, or the "Minimum stock threshold" setting if it has none.
 
 **Order-by date** is the latest date to order so that stock does not fall below the minimum:
 
@@ -64,9 +75,9 @@ today + (current stock + incoming quantity − minimum stock) ÷ average daily u
 
 The number of days is rounded down. If stock is already below the minimum then it counts as 0 days, so the date is the lead time before today. It is null if the part has no usage.
 
-**Needs ordering** is set if the recommended quantity is above 0, and the order-by date is today or earlier. A part without usage needs ordering if its stock, including incoming stock, is below the minimum.
+**Needs ordering** (for parts to purchase) and **needs building** (for parts to build) are set if the recommended quantity is above 0, and the order-by date is today or earlier. A part without usage is also due if its stock, including incoming stock, is below the minimum.
 
-Incoming stock is assumed to arrive in time: expected delivery dates are not considered. A template and its variants each have a recommendation for the same demand, so order for one or the other, and not both.
+Incoming stock is assumed to arrive in time: expected delivery dates are not considered. Open build orders are not counted as incoming. A template and its variants each have a recommendation for the same demand, so order for one or the other, and not both.
 
 ## InvenTree constraints
 

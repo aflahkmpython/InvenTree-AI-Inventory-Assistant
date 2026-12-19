@@ -55,6 +55,8 @@ class ResultSerializer(serializers.ModelSerializer):
             "recommended_order_quantity",
             "order_by_date",
             "needs_ordering",
+            "needs_building",
+            "recommended_action",
         )
         read_only_fields = fields
 
@@ -63,3 +65,6 @@ class ResultFilterSerializer(serializers.Serializer):
     low_stock = serializers.BooleanField(required=False, allow_null=True, default=None)
     stockout_risk = serializers.BooleanField(required=False, allow_null=True, default=None)
     needs_ordering = serializers.BooleanField(required=False, allow_null=True, default=None)
+    recommended_action = serializers.ChoiceField(
+        choices=models.InventoryAnalysisResult.Action.choices, required=False
+    )

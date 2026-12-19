@@ -9,6 +9,7 @@ from inventree_ai_inventory_assistant.forecasting import (
     forecast_usage,
     observation_days,
     recommend_order,
+    replenishment_action,
     simple_average,
     weighted_average,
 )
@@ -113,7 +114,7 @@ class ReorderTest(TestCase):
     def test_order_by_date(self):
         # 40 can be used before reaching the minimum, which lasts 20 days
         self.assertEqual(self.days_until_order(50, 2), 20 - 14)
-        self.assertFalse(self.reorder(50, 2).needs_ordering)
+        self.assertFalse(self.reorder(50, 2).is_due)
         # Part of a day does not count
         self.assertEqual(self.days_until_order(49, 2), 19 - 14)
         # Incoming stock delays the date
@@ -122,33 +123,33 @@ class ReorderTest(TestCase):
     def test_order_by_today(self):
         result = self.reorder(38, 2)
         self.assertEqual(result.order_by_date, self.TODAY)
-        self.assertTrue(result.needs_ordering)
-        self.assertFalse(self.reorder(40, 2).needs_ordering)
+        self.assertTrue(result.is_due)
+        self.assertFalse(self.reorder(40, 2).is_due)
 
     def test_below_minimum(self):
         result = self.reorder(5, 2)
         self.assertEqual(result.order_by_date, self.TODAY - timedelta(days=14))
-        self.assertTrue(result.needs_ordering)
+        self.assertTrue(result.is_due)
 
     def test_no_usage(self):
         result = self.reorder(50, 0)
         self.assertEqual(result.recommended_quantity, 0)
         self.assertIsNone(result.order_by_date)
-        self.assertFalse(result.needs_ordering)
+        self.assertFalse(result.is_due)
 
     def test_no_usage_below_minimum(self):
         result = self.reorder(4, 0)
         self.assertEqual(result.recommended_quantity, 6)
         self.assertIsNone(result.order_by_date)
-        self.assertTrue(result.needs_ordering)
+        self.assertTrue(result.is_due)
 
     def test_incoming_covers_demand(self):
-        self.assertTrue(self.reorder(5, 2).needs_ordering)
+        self.assertTrue(self.reorder(5, 2).is_due)
         for incoming in (93, 500):
             result = self.reorder(5, 2, incoming=incoming)
             self.assertEqual(result.recommended_quantity, 0)
             self.assertGreater(result.order_by_date, self.TODAY)
-            self.assertFalse(result.needs_ordering)
+            self.assertFalse(result.is_due)
 
     def test_order_multiple(self):
         for multiple, expected in [(1, 48), (25, 50), (48, 48), (100, 100), ("0.5", 48), ("30.48", "60.96")]:
@@ -170,3 +171,18 @@ class ReorderTest(TestCase):
         result = self.reorder(50, "0.0000001")
         self.assertEqual(result.order_by_date, self.TODAY + timedelta(days=MAXIMUM_STOCKOUT_DAYS - 14))
         self.assertEqual(result.recommended_quantity, 0)
+
+
+class ReplenishmentActionTest(TestCase):
+    def test_action(self):
+        for purchaseable, assembly, has_supplier, expected in [
+            (True, False, False, "purchase"),
+            (True, False, True, "purchase"),
+            (False, True, False, "build"),
+            (False, True, True, "build"),
+            (True, True, True, "purchase"),
+            (True, True, False, "build"),
+            (False, False, True, None),
+        ]:
+            with self.subTest(purchaseable=purchaseable, assembly=assembly, has_supplier=has_supplier):
+                self.assertEqual(replenishment_action(purchaseable, assembly, has_supplier), expected)

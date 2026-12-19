@@ -12,13 +12,20 @@ import structlog
 # Note: The classes in 'models' are always accessed via the module, as InvenTree
 # replaces them when the plugin registry is reloaded
 from . import models
-from .forecasting import FORECAST_METHODS, forecast_usage, observation_days, recommend_order
+from .forecasting import (
+    FORECAST_METHODS,
+    forecast_usage,
+    observation_days,
+    recommend_order,
+    replenishment_action,
+)
 from .inventory_service import (
     analysed_parts,
     can_view_inventory,
     include_variants,
     incoming_by_part,
     order_multiples,
+    parts_with_suppliers,
     stock_by_part,
     usage_by_day,
     variant_parents,
@@ -132,6 +139,7 @@ def analyse(run):
     stock = include_variants(stock_by_part(run.created_by), parents)
     incoming = include_variants(incoming_by_part(), parents)
     multiples = order_multiples()
+    supplied = parts_with_suppliers()
     usage = defaultdict(dict)  # {part_id: {days_ago: quantity}}
 
     if forecasting:
@@ -176,6 +184,10 @@ def analyse(run):
             result.days_until_stockout = forecast.days_until_stockout
             result.stockout_risk = forecast.stockout_risk
 
+            action = replenishment_action(part["purchaseable"], part["assembly"], part["pk"] in supplied)
+            purchased = action == models.InventoryAnalysisResult.Action.PURCHASE
+            built = action == models.InventoryAnalysisResult.Action.BUILD
+
             reorder = recommend_order(
                 in_stock=in_stock,
                 incoming=on_order,
@@ -183,12 +195,15 @@ def analyse(run):
                 daily=daily,
                 lead_time_days=lead_time_days,
                 horizon_days=horizon_days,
-                order_multiple=multiples.get(part["pk"], Decimal(1)),
+                # Supplier pack sizes do not apply to parts which are built
+                order_multiple=multiples.get(part["pk"], Decimal(1)) if purchased else Decimal(1),
                 today=today,
             )
             result.recommended_order_quantity = reorder.recommended_quantity
             result.order_by_date = reorder.order_by_date
-            result.needs_ordering = reorder.needs_ordering
+            result.recommended_action = action if reorder.recommended_quantity > 0 else None
+            result.needs_ordering = purchased and reorder.is_due
+            result.needs_building = built and reorder.is_due
 
         results.append(result)
 
@@ -197,6 +212,7 @@ def analyse(run):
         "low_stock": sum(result.low_stock for result in results),
         "stockout_risk": sum(result.stockout_risk for result in results) if forecasting else None,
         "needs_ordering": sum(result.needs_ordering for result in results) if forecasting else None,
+        "needs_building": sum(result.needs_building for result in results) if forecasting else None,
         # If the audit log is disabled then stock usage is not being recorded
         "usage_recorded": bool(get_global_setting("AUDIT_LOG_ENABLED")),
     }

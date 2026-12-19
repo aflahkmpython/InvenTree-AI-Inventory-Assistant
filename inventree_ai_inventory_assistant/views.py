@@ -83,7 +83,7 @@ class AnalysisRunView(RetrieveAPIView):
 
 
 class AnalysisResultsView(ListAPIView):
-    """List the results of a run: parts which need ordering first, then the soonest to run out."""
+    """List the results of a run: parts which need ordering first, then building, then by stockout."""
 
     pagination_class = AnalysisPagination
     permission_classes = [InventoryAnalysisPermission]
@@ -98,6 +98,7 @@ class AnalysisResultsView(ListAPIView):
 
         return run.results.filter(**selected).order_by(
             F("needs_ordering").desc(nulls_last=True),
+            F("needs_building").desc(nulls_last=True),
             F("days_until_stockout").asc(nulls_last=True),
             "-low_stock",
             "part_name",

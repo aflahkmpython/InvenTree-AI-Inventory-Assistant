@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed parts which are built being recommended for purchase. Results now include a `recommended_action`, which is `purchase`, `build`, or null if nothing is needed.
+- `needs_ordering` is now only set for parts to purchase. Added `needs_building` for parts to build, to both the results and the summary of each run.
+- Added a `recommended_action` filter for results. Parts which need building are listed after those which need ordering.
+- Quantities to build are not rounded up to a supplier's pack size.
+
+This version includes a database migration: run `invoke migrate` after upgrading. The new fields are null for existing results, which keep their earlier `needs_ordering` value.
+
 ## 0.3.0
 
 - Added reorder recommendations to the results of analysis runs: incoming quantity, lead time, recommended order quantity, order-by date, and whether the part needs ordering now. Recommendations require forecasting to be enabled.

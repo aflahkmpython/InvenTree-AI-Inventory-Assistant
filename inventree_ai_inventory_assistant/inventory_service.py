@@ -101,6 +101,11 @@ def order_multiples():
     return {part_id: (pack or 1) * Decimal(multiple or 1) for part_id, pack, multiple in rows}
 
 
+def parts_with_suppliers():
+    """Return the set of part IDs which have at least one supplier part."""
+    return set(SupplierPart.objects.order_by().values_list("part_id", flat=True))
+
+
 def usage_by_day(since, until):
     """Return {days_ago: {part_id: quantity}} for all stock used during the provided period.
 
@@ -162,5 +167,14 @@ def analysed_parts():
     return (
         Part.objects.filter(active=True, virtual=False)
         .order_by("pk")
-        .values("pk", "name", "IPN", "units", "minimum_stock", "creation_date")
+        .values(
+            "pk",
+            "name",
+            "IPN",
+            "units",
+            "minimum_stock",
+            "creation_date",
+            "purchaseable",
+            "assembly",
+        )
     )
