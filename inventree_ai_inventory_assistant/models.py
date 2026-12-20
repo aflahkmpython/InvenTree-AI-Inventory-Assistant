@@ -97,3 +97,26 @@ class InventoryAnalysisResult(models.Model):
 
     def __str__(self):
         return f"{self.part_name} (run {self.run_id})"
+
+
+class AssistantUsage(models.Model):
+    """The number of questions which a user asked the assistant on a day. Their text is not stored."""
+
+    id = models.BigAutoField(primary_key=True)
+    # No database constraint, so that users can still be deleted while this plugin is disabled
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, db_constraint=False, related_name="+"
+    )
+    date = models.DateField()
+    messages = models.PositiveIntegerField(default=0)
+    input_tokens = models.PositiveBigIntegerField(default=0)
+    output_tokens = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        verbose_name_plural = "assistant usage"
+        constraints = [
+            models.UniqueConstraint(fields=["user", "date"], name="ai_inventory_unique_usage"),
+        ]
+
+    def __str__(self):
+        return f"{self.messages} messages on {self.date}"

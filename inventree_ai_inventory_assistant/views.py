@@ -8,18 +8,19 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import models
 from .analysis import create_run, start_run
-from .inventory_service import exchange_rates, local_date
+from .assistant import AssistantUnavailable, LimitReached, answer, assistant_status
 from .permissions import (
     AuthenticatedInventoryPermission,
     InventoryAnalysisPermission,
     SupplierPermission,
     analysis_runs_for_user,
 )
+from .providers import ProviderError, ProviderTimeout
+from .queries import ReportUnavailable, latest_part_result, purchasing_report
 from .renderers import ReportCSVRenderer
-from .reports import build_report
 from .serializers import (
+    ChatRequestSerializer,
     PurchasingReportSerializer,
     ResultFilterSerializer,
     ResultSerializer,
@@ -189,13 +190,7 @@ class PartResultView(APIView):
     permission_classes = [InventoryAnalysisPermission]
 
     def get(self, request, pk):
-        runs = analysis_runs_for_user(request.user).filter(status=models.InventoryAnalysisRun.Status.COMPLETED)
-        result = (
-            models.InventoryAnalysisResult.objects.filter(part_id=pk, run__in=runs.order_by())
-            .select_related("run")
-            .order_by("-run__created_at", "-run_id")
-            .first()
-        )
+        result = latest_part_result(request.user, pk)
         if result is None:
             return Response({"run": None, "result": None})
 
@@ -205,7 +200,7 @@ class PartResultView(APIView):
         )
 
 
-class ReportUnavailable(APIException):
+class Conflict(APIException):
     status_code = status.HTTP_409_CONFLICT
 
 
@@ -216,31 +211,16 @@ class PurchasingReportView(APIView):
     renderer_classes = [JSONRenderer, ReportCSVRenderer]
 
     def get(self, request, pk):
-        from common.currency import currency_code_default
-
         run = get_object_or_404(analysis_runs_for_user(request.user), pk=pk)
-
-        # An empty report would suggest that nothing needs ordering
-        if run.status != run.Status.COMPLETED:
-            raise ReportUnavailable(f"The analysis is not complete (status: {run.status})")
-        if not run.configuration.get("forecasting_enabled"):
-            raise ReportUnavailable("Forecasting was not enabled for this analysis")
-
-        results = run.results.filter(recommended_action="purchase", needs_ordering=True).order_by(
-            F("order_by_date").asc(nulls_last=True), "part_name", "pk"
-        )
-        currency = currency_code_default()
-        run_date = local_date(run.completed_at)
-        report = {
-            "run_id": run.pk,
-            "run_date": run_date,
-            **build_report(results, currency, exchange_rates(currency)),
-        }
+        try:
+            report = purchasing_report(run)
+        except ReportUnavailable as error:
+            raise Conflict(str(error)) from None
 
         if request.accepted_renderer.format != ReportCSVRenderer.format:
             return Response(PurchasingReportSerializer(report).data)
 
-        filename = f"purchasing-report-run-{run.pk}-{run_date}.csv"
+        filename = f"purchasing-report-run-{run.pk}-{report['run_date']}.csv"
         return Response(report, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
     def finalize_response(self, request, response, *args, **kwargs):
@@ -249,3 +229,54 @@ class PurchasingReportView(APIView):
             request.accepted_renderer = JSONRenderer()
             request.accepted_media_type = JSONRenderer.media_type
         return super().finalize_response(request, response, *args, **kwargs)
+
+
+class AssistantView(APIView):
+    """Whether the assistant can be used, and where the data of its answers is sent."""
+
+    permission_classes = [InventoryAnalysisPermission]
+    plugin = None
+
+    def get(self, request):
+        return Response(assistant_status(self.plugin, request.user))
+
+
+class DailyLimitReached(APIException):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+
+
+class ProviderFailed(APIException):
+    status_code = status.HTTP_502_BAD_GATEWAY
+
+
+class ProviderTimedOut(APIException):
+    status_code = status.HTTP_504_GATEWAY_TIMEOUT
+
+
+class AssistantChatView(APIView):
+    """Answer a question from the data of the plugin. Nothing in InvenTree is changed."""
+
+    permission_classes = [InventoryAnalysisPermission]
+    plugin = None
+
+    def post(self, request):
+        serializer = ChatRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            return Response(
+                answer(
+                    self.plugin,
+                    request.user,
+                    serializer.validated_data["messages"],
+                    show_suppliers=SupplierPermission().has_permission(request, self),
+                )
+            )
+        except AssistantUnavailable as error:
+            raise Conflict(str(error)) from None
+        except LimitReached as error:
+            raise DailyLimitReached(str(error)) from None
+        except ProviderTimeout as error:
+            raise ProviderTimedOut(str(error)) from None
+        except ProviderError as error:
+            raise ProviderFailed(str(error)) from None

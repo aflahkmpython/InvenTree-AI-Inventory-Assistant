@@ -2,6 +2,7 @@ import type { InvenTreePluginContext } from '@inventreedb/ui';
 import { notifications } from '@mantine/notifications';
 import {
   keepPreviousData,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient
@@ -95,6 +96,47 @@ export type Report = {
   }[];
   grand_total: ReportTotal;
 };
+
+export type AssistantStatus = {
+  enabled: boolean;
+  ready?: boolean;
+  problem?: string | null;
+  provider?: string | null;
+  // Whether inventory data is sent to another company
+  external?: boolean | null;
+  messages_remaining?: number;
+  timeout?: number;
+};
+
+/** A tool which the assistant used, and the data which it received. */
+export type Source = {
+  tool: string;
+  label: string;
+  arguments: Record<string, string | number>;
+  data:
+    | ({
+        run?: { id: number; date: string } | null;
+        total?: number;
+        parts?: Record<string, unknown>[];
+      } & Record<string, unknown>)
+    | null;
+  error: string | null;
+  // How many of the parts are named in the answer
+  parts_named?: number;
+};
+
+type ChatAnswer = {
+  answer: string;
+  withheld: boolean;
+  sources: Source[];
+  provider: string;
+  messages_remaining: number;
+};
+
+export type ChatMessage =
+  | { role: 'user'; content: string }
+  | ({ role: 'assistant' } & ChatAnswer)
+  | { role: 'error'; content: string };
 
 export type PartResult = { run: Run | null; result: Result | null };
 
@@ -242,3 +284,91 @@ export async function downloadReport(
     });
   }
 }
+
+export function useAssistantStatus(context: InvenTreePluginContext) {
+  return useApi<AssistantStatus>(context, 'assistant/').data;
+}
+
+// The server accepts 20 messages. Long conversations cost more, and do not fit small models.
+const HISTORY = 5;
+
+/** The earlier questions which were answered, with their answers. */
+function history(messages: ChatMessage[]) {
+  const answered = messages.flatMap((message, index) => {
+    const question = messages[index - 1];
+    if (message.role !== 'assistant' || message.withheld) return [];
+    if (question?.role !== 'user') return [];
+    return [
+      [
+        { role: 'user', content: question.content },
+        { role: 'assistant', content: message.answer.slice(0, 8000) }
+      ]
+    ];
+  });
+  return answered.slice(-HISTORY).flat();
+}
+
+/**
+ * The conversation with the assistant.
+ *
+ * It is kept by the query client, and not by a component: InvenTree discards the
+ * components of the page when the user opens another one, such as that of a part.
+ * It is only in the memory of the browser, so is gone after the tab is reloaded.
+ */
+export function useChat(context: InvenTreePluginContext, timeout = 60) {
+  const client = useQueryClient(context.queryClient);
+  // Another user may log in without reloading the tab
+  const key = [`${KEY}-chat`, context.user.userId()];
+
+  const { data: messages } = useQuery<ChatMessage[]>(
+    {
+      queryKey: key,
+      queryFn: () => [],
+      initialData: [],
+      enabled: false,
+      gcTime: Number.POSITIVE_INFINITY
+    },
+    context.queryClient
+  );
+  const add = (message: ChatMessage) =>
+    client.setQueryData<ChatMessage[]>(key, (current) => [
+      ...(current ?? []),
+      message
+    ]);
+
+  const request = useMutation(
+    {
+      mutationKey: key,
+      mutationFn: (question: string) =>
+        context.api
+          .post<ChatAnswer>(
+            `${API}/assistant/chat/`,
+            {
+              messages: [
+                ...history(messages),
+                { role: 'user', content: question }
+              ]
+            },
+            // The web interface otherwise waits for 5 seconds only
+            { timeout: (timeout + 10) * 1000 }
+          )
+          .then((response) => response.data),
+      onMutate: (question) => add({ role: 'user', content: question }),
+      onSuccess: (answer) => add({ role: 'assistant', ...answer }),
+      onError: (error) => add({ role: 'error', content: errorMessage(error) }),
+      onSettled: () =>
+        client.invalidateQueries({ queryKey: [KEY, 'assistant/'] })
+    },
+    context.queryClient
+  );
+
+  return {
+    messages,
+    // Also for a question which was asked before the page was opened again
+    isPending: useIsMutating({ mutationKey: key }, context.queryClient) > 0,
+    ask: (question: string) => request.mutate(question),
+    clear: () => client.setQueryData<ChatMessage[]>(key, [])
+  };
+}
+
+export type Chat = ReturnType<typeof useChat>;

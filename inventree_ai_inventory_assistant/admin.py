@@ -43,3 +43,10 @@ class InventoryAnalysisResultAdmin(ReadOnlyAdmin):
     )
     list_filter = ("needs_ordering", "needs_building", "recommended_action", "low_stock", "stockout_risk")
     search_fields = ("part_name", "part_ipn")
+
+
+@admin.register(models.AssistantUsage)
+class AssistantUsageAdmin(ReadOnlyAdmin):
+    list_display = ("date", "user", "messages", "input_tokens", "output_tokens")
+    list_filter = ("date",)
+    list_select_related = ("user",)
