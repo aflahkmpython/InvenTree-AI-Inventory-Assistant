@@ -209,6 +209,19 @@ class ProviderTest(TestCase):
             self.assertTrue(error.may_be_charged)
             self.assertGreater(error.usage[1], 0)
 
+    def test_default_models(self):
+        """Small models, as every question is charged to the owner of the API key."""
+        for name, model in (
+            ("anthropic", "claude-haiku-5-5"),
+            ("openai", "gpt-6-luna"),
+            ("ollama", "llama3.2:3b"),
+        ):
+            self.complete(self.provider(name), RESPONSES[name][1])
+            self.assertEqual(self.requests[0][1]["model"], model)
+            # Another model can be chosen in the settings
+            self.complete(self.provider(name, model="other"), RESPONSES[name][1])
+            self.assertEqual(self.requests[0][1]["model"], "other")
+
     def test_configuration(self):
         self.assertFalse(providers.AnthropicProvider().is_configured)
         self.assertFalse(providers.OpenAIProvider().is_configured)
