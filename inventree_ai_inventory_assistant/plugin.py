@@ -4,6 +4,7 @@ from plugin import InvenTreePlugin
 from plugin.mixins import AppMixin, ScheduleMixin, SettingsMixin, UrlsMixin, UserInterfaceMixin
 
 from . import __version__
+from .assistant_settings import ASSISTANT_SETTINGS
 from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
 
 DAYS_VALIDATOR = [int, MinValueValidator(1), MaxValueValidator(MAX_DAYS)]
@@ -101,6 +102,7 @@ class AIInventoryAssistantPlugin(
             "default": False,
             "validator": bool,
         },
+        **ASSISTANT_SETTINGS,
         "DEBUG_LOGGING_ENABLED": {
             "name": "Debug logging",
             "description": "Log a summary of each analysis (requires the INFO log level)",
@@ -157,6 +159,14 @@ class AIInventoryAssistantPlugin(
                 "api/v1/parts/<int:pk>/latest-result/",
                 views.PartResultView.as_view(),
                 name="part-latest-result",
+            ),
+            path(
+                "api/v1/assistant/", views.AssistantView.as_view(plugin=self), name="assistant"
+            ),
+            path(
+                "api/v1/assistant/chat/",
+                views.AssistantChatView.as_view(plugin=self),
+                name="assistant-chat",
             ),
         ]
 

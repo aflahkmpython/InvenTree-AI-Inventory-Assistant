@@ -10,8 +10,14 @@
 | `forecasting.py` | Forecast and reorder arithmetic. Does not depend on InvenTree or Django |
 | `suppliers.py` | Choice of supplier. Does not depend on InvenTree or Django |
 | `reports.py` | Grouping and totals of purchasing reports. Does not depend on InvenTree or Django |
+| `queries.py` | Queries for stored results, shared by the API and the assistant |
+| `assistant.py` | Answers a question: limits, instructions for the model, and the loop in which it calls tools |
+| `assistant_tools.py` | The tools which the assistant can call. Read-only |
+| `assistant_settings.py` | Settings of the assistant |
+| `providers.py` | Requests to OpenAI, Anthropic and Ollama. Does not depend on InvenTree or Django |
+| `grounding.py` | Checks the numbers in an answer. Does not depend on InvenTree or Django |
 | `renderers.py` | CSV output of purchasing reports |
-| `models.py` | `InventoryAnalysisRun`, and an `InventoryAnalysisResult` for each part |
+| `models.py` | `InventoryAnalysisRun`, an `InventoryAnalysisResult` for each part, and `AssistantUsage` for each user and day |
 | `frontend/` | Source of the web interface |
 | `static/` | The built web interface. Not stored in git |
 
@@ -47,6 +53,39 @@ They use the API of the plugin, with the session of the user. React and Mantine 
 **Progress.** While a run is pending or running, its status is requested every 2 seconds. A run has no percentage, as its results are stored all at once when it completes. After 5 minutes the user is told to check the background worker, and can start another run.
 
 **Forecast chart.** The line is the current stock less the average daily usage for each day of the horizon. As with `stockout_risk`, it does not include incoming stock.
+
+## Assistant
+
+1. `POST assistant/chat/` receives the conversation, as it is not stored on the server. The settings are checked, and the question is counted towards the daily limit of the user. This is a single query, so simultaneous questions cannot exceed the limit. A question is not counted if the provider could not be reached or refused the request.
+2. The model receives instructions, the conversation, and the definitions of the tools.
+3. It replies with tool calls. Each is run as the user who asked, and the output is returned to the model. This is repeated up to 6 times, with at most 5 tools at once.
+4. The numbers in the answer are checked. If any are not supported, the model is asked once to correct the answer, which is otherwise withheld.
+
+| Tool | Data |
+| --- | --- |
+| `get_latest_run` | Date, settings and summary of the latest completed run |
+| `get_parts_to_order`, `get_parts_to_build` | Parts which are due within a number of days |
+| `get_stockout_forecast` | Parts which are forecast to run out, soonest first |
+| `get_low_stock_parts` | Parts below their minimum stock |
+| `get_part_forecast` | Latest result for a part, by name, IPN or ID |
+| `search_parts` | Parts by name or IPN |
+| `get_purchasing_report` | Purchasing report, optionally for one supplier |
+
+**Read-only.** The tools contain only queries. As a second barrier, each runs in a transaction in which every database statement other than `SELECT` raises an error. The plugin itself only writes the usage of the user.
+
+**Permissions.** The tools use the same queries as the API, so include the runs which the user may view. Without permission to view purchase orders, supplier fields are left out and the purchasing report is not offered to the model.
+
+**Missing data.** A tool without data returns an error which says why, for example that no analysis was completed or that forecasting was off, and not an empty list.
+
+**Checking numbers.** The numbers and dates in an answer must occur in the output of a tool, or in the conversation, and may be rounded. If a line names a part, its numbers must be from the data of that part, or from data which is not about a part, such as the date of the run. Counts and totals are therefore calculated by the tools and not by the model.
+
+**Incomplete lists.** The parts which are named in the answer are counted for each tool, so that the web interface can show if some were left out.
+
+**Conversation.** The web interface keeps it in the query cache of InvenTree, which is in the memory of the browser, separately for each user. InvenTree discards the components of a page when another is opened, so they cannot hold it. It is gone when the browser tab is reloaded.
+
+**Limits.** The maximum number of tokens applies to the whole answer, with all of its requests, as does the timeout. The web interface waits 10 seconds longer than the timeout, instead of its usual 5 seconds.
+
+**Providers** are called with `requests`, which InvenTree includes, so that the plugin does not add a package for each of them to the InvenTree environment. Redirects are not followed, and the content of error responses is not shown or logged, as it can include part of the API key. OpenAI is asked not to store the conversation.
 
 ## How values are calculated
 

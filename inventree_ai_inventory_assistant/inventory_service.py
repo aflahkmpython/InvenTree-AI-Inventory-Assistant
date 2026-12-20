@@ -6,7 +6,7 @@ from functools import cache
 
 from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import F, Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from djmoney.contrib.exchange.exceptions import MissingRate
@@ -14,7 +14,9 @@ from djmoney.contrib.exchange.models import convert_money
 from djmoney.money import Money
 
 from audit.models import AuditLogEntry
+from common.currency import currency_code_default
 from company.models import SupplierPart, SupplierPriceBreak
+from InvenTree.helpers import current_date
 from order.models import PurchaseOrderLineItem
 from order.status_codes import PurchaseOrderStatusGroups
 from part.filters import annotate_on_order_quantity, annotate_scheduled_to_build_quantity
@@ -39,6 +41,10 @@ USAGE_EVENTS = (
 def local_date(time):
     """Return the date of a stored time. InvenTree may be configured without timezone support."""
     return (timezone.localtime(time) if timezone.is_aware(time) else time).date()
+
+
+def today():
+    return current_date()
 
 
 def can_view_inventory(user):
@@ -192,6 +198,19 @@ def supplier_offers():
         )
 
     return dict(offers)
+
+
+def default_currency():
+    """Return the currency of InvenTree, without creating the setting if it does not exist."""
+    return currency_code_default(create=False)
+
+
+def find_parts(query):
+    """Return the parts of which the name or IPN contains every word of the query."""
+    parts = Part.objects.order_by("-active", "name", "pk")
+    for word in query.split():
+        parts = parts.filter(Q(name__icontains=word) | Q(IPN__icontains=word))
+    return parts
 
 
 def exchange_rates(target):

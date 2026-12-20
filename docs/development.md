@@ -18,6 +18,8 @@ cd src/backend/InvenTree
 python manage.py test inventree_ai_inventory_assistant.tests
 ```
 
+No test contacts a provider of the assistant. `test_assistant.py` replaces the provider with a list of replies, and `test_providers.py` checks the requests which would be sent.
+
 ## Web interface
 
 The web interface is in `frontend/`, and is written in TypeScript with React and [Mantine](https://mantine.dev). It needs Node.js 22 or later:

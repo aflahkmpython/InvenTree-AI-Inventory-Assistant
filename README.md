@@ -9,12 +9,13 @@ An *analysis run* takes a snapshot of every active, non-virtual part:
 - **Reorder recommendation** (with the forecast): how much of each part to purchase or build, and by when, allowing for lead time, open purchase orders and open build orders.
 - **Supplier suggestion**: which supplier to purchase each part from, and what it is expected to cost.
 - **Purchasing report**: the parts to order now, grouped by supplier with totals, as JSON or CSV. Analysis can be scheduled, and a group notified when parts need ordering.
+- **Assistant** (optional, off by default): answers questions such as "What should I order this week?" from these results, with OpenAI, Anthropic or your own Ollama server.
 
 The results are shown in the InvenTree web interface: on the dashboard, on a page of their own, and on the page of each part. Everything is also available through an API.
 
 ![The AI Inventory Assistant page, with a table of results](https://raw.githubusercontent.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/main/docs/images/page.png)
 
-Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock or parts, and never creates or modifies purchase orders or build orders.
+Forecasts are a moving average, and do not use a machine learning model. No data leaves your InvenTree server, unless you turn on the [assistant](#assistant) with an external provider. The plugin never modifies stock or parts, and never creates or modifies purchase orders or build orders.
 
 ## Install
 
@@ -52,6 +53,8 @@ The plugin must then be activated and its database tables created: follow the [i
 
 ![The Stock Forecast panel on the page of a part](https://raw.githubusercontent.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/main/docs/images/part.png)
 
+**Assistant**, a tab of the page, if it has been [turned on](#assistant).
+
 What is shown depends on the permissions of the user:
 
 | Permission to view | Shown |
@@ -59,6 +62,50 @@ What is shown depends on the permissions of the user:
 | Parts and stock | Everything except suppliers, prices and the purchasing report |
 | Parts, stock and purchase orders | Everything |
 | Otherwise | Nothing |
+
+## Assistant
+
+The assistant answers questions about the latest analysis. It is off by default.
+
+![A conversation with the assistant, with the data which was used for the first answer](https://raw.githubusercontent.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/main/docs/images/assistant.png)
+
+This conversation used Ollama with the `llama3.2:3b` model. Examples of questions:
+
+- What should I order this week?
+- Which parts will run out first?
+- When will the ESP32 run out?
+- How much will the parts from Bolt & Co cost?
+- What did the latest analysis find?
+
+### Setup
+
+In the settings of the plugin, choose the **Assistant provider**, complete the steps below for that provider, and then turn on **Assistant enabled**. An analysis must have been completed, with forecasting on for most questions. The **Assistant** tab then appears on the Inventory Assistant page.
+
+| Provider | Steps | Default model |
+| --- | --- | --- |
+| Ollama | Install [Ollama](https://ollama.com) and run `ollama pull llama3.2:3b`. Enter the **Ollama address** as seen from the InvenTree server: if InvenTree runs in Docker and Ollama on the same computer, this is usually `http://host.docker.internal:11434` | `llama3.2:3b` |
+| OpenAI | Enter the **OpenAI API key** | `gpt-6.2-sol` |
+| Anthropic | Enter the **Anthropic API key** | `claude-opus-5-5` |
+
+To use another model, enter its name as the **Assistant model**. It must support tools (function calling). Clear this setting if you change the provider.
+
+### Privacy
+
+- **OpenAI and Anthropic receive inventory data**: each question, the earlier messages of the conversation, and the data needed for the answer, such as part names, stock, forecasts, suppliers and prices. The assistant shows a notice above the conversation. Their terms apply to this data, and they charge for each question.
+- With Ollama, this data is only sent to the Ollama server you entered.
+- The name and email address of the user are not sent.
+- Questions and answers are not stored or logged by the plugin. The conversation is only kept in the browser, until the tab is reloaded. Only the number of questions and tokens per user and day is stored, and can be seen in the admin interface.
+- API keys are never sent to the browser, and never logged. InvenTree stores them as plain text in its database, as it does for all settings, so they are included in database backups. Use a key which is only for InvenTree, with a spending limit.
+
+### What it can do
+
+- **It can only read.** There is no tool which creates or changes anything, and database queries which would write are blocked while a tool runs.
+- **Its answers are based on the data of this plugin.** Each answer lists the data which was used: open it to see exactly what the model received. If there is no data, the assistant says so.
+- **Numbers are checked.** If an answer contains a number which is not in the data, or which belongs to another part than the one named on the same line, it is corrected or withheld. This does not find every mistake, for example if the wrong number of the right part is used, or if a statement has no numbers. Check the data before you order.
+- **Incomplete lists are marked.** If an answer does not name all of the parts which were found, this is shown next to the data.
+- **It respects permissions.** It requires permission to view parts and stock. Suppliers, prices and the purchasing report are only available to users who may view purchase orders.
+
+Small models make more mistakes than large ones, such as leaving parts out of a list. `llama3.2:3b` answered the example questions in 2 to 10 seconds once loaded, on a computer with an Apple M2 processor.
 
 ## Using the API
 
@@ -85,8 +132,10 @@ All paths are relative to `/plugin/ai-inventory-assistant/api/v1/`. Authenticate
 | `GET analysis-runs/<id>/results/` | Result for each part: those which need ordering first, then those which need building, then the soonest stockout. Filter with `needs_ordering`, `needs_building`, `recommended_action` (`purchase` or `build`), `supplier` (the ID of the suggested supplier), `low_stock` and `stockout_risk`. Use `search` to find a part by name or IPN, and `ordering` to sort by `part_name`, `in_stock`, `minimum_stock`, `average_daily_usage`, `days_until_stockout`, `recommended_order_quantity` or `order_by_date`, with a `-` before it for descending order |
 | `GET analysis-runs/<id>/purchasing-report/` | [Purchasing report](#purchasing-report) of a run. Add `?format=csv` to download it as CSV |
 | `GET parts/<part id>/latest-result/` | The most recent `result` for a part, and the `run` it is from. Both are null if the part has not been analysed |
+| `GET assistant/` | Whether the [assistant](#assistant) is `enabled` and `ready`, its `provider`, whether it is `external`, and your `messages_remaining` for today |
+| `POST assistant/chat/` | [Ask the assistant](#asking-the-assistant) |
 
-Lists accept `page` and `page_size` (up to 100), or `limit` (up to 500) and `offset`. The `analysis-runs` and `parts` endpoints require permission to view both parts and stock.
+Lists accept `page` and `page_size` (up to 100), or `limit` (up to 500) and `offset`. The `analysis-runs`, `parts` and `assistant` endpoints require permission to view both parts and stock.
 
 `POST` accepts optional `horizon_days`, `history_days`, `forecast_method`, `lead_time_days` and `minimum_stock_threshold` values, which replace the settings for that run. The run is executed by the InvenTree background worker, so poll it until its status is `completed` or `failed`. If no worker is running, it is executed before the response is returned.
 
@@ -192,6 +241,24 @@ supplier_id,supplier_name,supplier_part_sku,part_id,part_name,part_ipn,quantity,
 
 The report requires permission to view parts, stock and purchase orders. It is refused with status 409 if the run is not complete, or if forecasting was off.
 
+### Asking the assistant
+
+Send the conversation, which is not stored by the server. The last message is the question, and up to 20 messages are accepted:
+
+```sh
+curl -X POST -H "Authorization: Token $TOKEN" -H "Content-Type: application/json" \
+  -d '{"messages": [{"role": "user", "content": "What should I order this week?"}]}' $API/assistant/chat/
+```
+
+| Field of the response | Description |
+| --- | --- |
+| `answer` | The answer, as plain text |
+| `withheld` | True if the answer is not shown, as its numbers did not match the data |
+| `sources` | Each tool which was used: its `tool` name, `label`, `arguments`, either the `data` or the `error` which the model received, and `parts_named`, the number of parts in the data which are named in the answer. Empty if no inventory data was used |
+| `provider`, `messages_remaining` | The provider, and your remaining questions for today |
+
+Errors have a `detail` with the reason. The status is 409 if the assistant is off or not set up, 429 if you have reached the daily limit, 502 if the provider failed or the token limit was reached, and 504 after the timeout.
+
 ### Scheduled analysis
 
 To start an analysis automatically:
@@ -216,8 +283,16 @@ If any parts need ordering, each member of the group is sent a notification with
 | Scheduled analysis | Off | Start an analysis automatically. See [scheduled analysis](#scheduled-analysis) |
 | Schedule frequency | Daily | Daily or weekly |
 | Notify group | None | Group to notify if parts need ordering after a scheduled analysis |
+| Assistant enabled | Off | Turn on the [assistant](#assistant). Please read [privacy](#privacy) first |
+| Assistant provider | Ollama | Ollama, OpenAI or Anthropic |
+| Assistant model | | Name of the model. Empty for the default of the provider |
+| OpenAI API key, Anthropic API key | | Only the key of the chosen provider is used |
+| Ollama address | `http://localhost:11434` | Address of the Ollama server, as seen from the InvenTree server |
+| Assistant daily limit | 50 | Questions per user per day |
+| Assistant maximum tokens | 4000 | Tokens generated per answer, including the reasoning of the model |
+| Assistant timeout | 60 seconds | Maximum time for an answer. Must be less than the timeout of the InvenTree web server (`INVENTREE_GUNICORN_TIMEOUT`, 90 seconds by default), and of any proxy in front of it |
 | Automatic purchasing | Off | Not implemented, and has no effect |
-| Debug logging | Off | Log a summary of each run, at the INFO level |
+| Debug logging | Off | Log a summary of each run, and the number of tokens of each question, at the INFO level |
 
 ## Known limitations
 
@@ -227,6 +302,9 @@ If any parts need ordering, each member of the group is sent a notification with
 - Supplier suggestions compare prices only, and not stock availability or delivery time. They do not suggest ordering more to reach a cheaper price break.
 - The default lead time is also used as the build time.
 - Open build orders are only counted for parts to build. They do not reduce the recommendation for a part to purchase.
+- The assistant only knows the results of this plugin, and shows the model at most 20 parts for each tool. It cannot answer questions about, for example, orders or stock locations.
+- A web server process is occupied while the assistant answers. With few processes, several simultaneous questions can make InvenTree slow.
+- The assistant has been tried with Ollama. The connections to OpenAI and Anthropic follow their documentation and are covered by tests, but have not been tried with a real account.
 - The web interface is in English only.
 - OAuth2 token access is untested.
 - Automatic purchasing is not implemented.

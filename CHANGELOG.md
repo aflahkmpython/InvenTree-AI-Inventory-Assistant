@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+- Added an assistant, which answers questions such as "What should I order this week?" from the results of this plugin. It is a tab on the Inventory Assistant page, and is **off by default**.
+  - Supports OpenAI, Anthropic, and your own Ollama server. OpenAI and Anthropic receive the questions and the inventory data needed to answer them: see [privacy](README.md#privacy).
+  - Each answer lists the data which was used. Answers with numbers which do not match that data are corrected or withheld.
+  - It can only read data, and follows the permissions of the user. Suppliers and prices require permission to view purchase orders.
+  - The number of questions per user per day, the tokens per answer, and the time per answer are limited.
+- Added `assistant/` and `assistant/chat/` to the API.
+
+This version includes a database migration: run `invoke migrate` after upgrading. Then run `invoke static` to install the files of the web interface, and restart the server.
+
 ## 0.6.0
 
 - Added screens to the InvenTree web interface, which require **Enable interface integration** to be turned on in the InvenTree plugin settings:

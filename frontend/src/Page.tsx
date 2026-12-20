@@ -20,15 +20,21 @@ import {
   Text,
   Title
 } from '@mantine/core';
-import { IconListDetails, IconShoppingCart } from '@tabler/icons-react';
+import {
+  IconListDetails,
+  IconMessageCircle,
+  IconShoppingCart
+} from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
-
+import { Assistant } from './Assistant';
 import {
   API,
   errorMessage,
   type Result,
   type Run,
+  useAssistantStatus,
   useCanViewSuppliers,
+  useChat,
   useRuns
 } from './api';
 import {
@@ -239,6 +245,8 @@ function InventoryAssistantPage({
 }) {
   const runs = useRuns(context);
   const showSuppliers = useCanViewSuppliers(context);
+  const assistant = useAssistantStatus(context);
+  const chat = useChat(context, assistant?.timeout);
   const { latest, completed } = runs;
   const forecasting = completed?.configuration.forecasting_enabled;
 
@@ -291,6 +299,14 @@ function InventoryAssistantPage({
                   Purchasing report
                 </Tabs.Tab>
               )}
+              {assistant?.enabled && (
+                <Tabs.Tab
+                  value='assistant'
+                  leftSection={<IconMessageCircle size={16} />}
+                >
+                  Assistant
+                </Tabs.Tab>
+              )}
             </Tabs.List>
             <Tabs.Panel value='results'>
               <ResultsTable
@@ -302,6 +318,11 @@ function InventoryAssistantPage({
             {showSuppliers && forecasting && (
               <Tabs.Panel value='report'>
                 <PurchasingReport context={context} runId={completed.id} />
+              </Tabs.Panel>
+            )}
+            {assistant?.enabled && (
+              <Tabs.Panel value='assistant'>
+                <Assistant context={context} status={assistant} chat={chat} />
               </Tabs.Panel>
             )}
           </Tabs>

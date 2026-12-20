@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from . import models
 from .forecasting import FORECAST_METHODS
-from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
+from .limits import MAX_DAYS, MAX_MESSAGE_LENGTH, MAX_MESSAGES, MAX_STOCK_THRESHOLD
 
 
 class RunSerializer(serializers.ModelSerializer):
@@ -145,3 +145,19 @@ class PurchasingReportSerializer(serializers.Serializer):
     currency = serializers.CharField()
     suppliers = ReportSupplierSerializer(many=True)
     grand_total = ReportTotalSerializer()
+
+
+class ChatMessageSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=["user", "assistant"])
+    content = serializers.CharField(max_length=MAX_MESSAGE_LENGTH)
+
+
+class ChatRequestSerializer(serializers.Serializer):
+    """The conversation so far, which is not stored by the server. The last message is the question."""
+
+    messages = ChatMessageSerializer(many=True, allow_empty=False, max_length=MAX_MESSAGES)
+
+    def validate_messages(self, messages):
+        if messages[0]["role"] != "user" or messages[-1]["role"] != "user":
+            raise serializers.ValidationError("The first and last message must be from the user")
+        return messages
