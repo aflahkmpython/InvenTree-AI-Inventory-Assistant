@@ -131,7 +131,7 @@ It is null if the recommended quantity is 0.
 
 In the calculations below, **incoming** is the incoming quantity, plus the incoming build quantity if the part is one to build.
 
-**Lead time** is the "Default lead time" setting for every part, as InvenTree 1.7.7 has no lead time field for supplier parts. It is also used for parts which are built.
+**Lead time** is the "Default lead time" setting for every part, as InvenTree 1.7 has no lead time field for supplier parts. It is also used for parts which are built.
 
 **Recommended order quantity** is:
 

@@ -24,7 +24,7 @@ class AIInventoryAssistantPlugin(
     VERSION = __version__
     AUTHOR = "Aflah KM"
     LICENSE = "MIT"
-    MIN_VERSION = "1.7.7"
+    MIN_VERSION = "1.7.0"
     WEBSITE = "https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant"
     SCHEDULED_TASKS = {
         # Settings are checked by the task itself: see start_scheduled_run()

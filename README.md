@@ -1,6 +1,6 @@
 # InvenTree AI Inventory Assistant
 
-A plugin for InvenTree (1.7.7 or later) which reports low stock, forecasts which parts are going to run out, and recommends what to order.
+A plugin for InvenTree (1.7.0 or later) which reports low stock, forecasts which parts are going to run out, and recommends what to order.
 
 An *analysis run* takes a snapshot of every active, non-virtual part:
 
@@ -120,7 +120,17 @@ curl -H "Authorization: Token $TOKEN" "$API/analysis-runs/1/results/?needs_order
 
 ## API
 
-All paths are relative to `/plugin/ai-inventory-assistant/api/v1/`. Authenticate with a session or a token: InvenTree does not accept basic authentication for plugin URLs.
+All paths are relative to `/plugin/ai-inventory-assistant/api/v1/`. Authenticate as for the API of InvenTree: with a session, an API token (`Authorization: Token ...`), basic authentication, or an OAuth2 token (`Authorization: Bearer ...`).
+
+An OAuth2 token needs these scopes, and is still limited by the permissions of its user:
+
+| Requests | Scopes |
+| --- | --- |
+| `status/`, `config/` | `g:read` |
+| `analysis-runs/`, `parts/`, `assistant/`, including `POST analysis-runs/` and `POST assistant/chat/` | `r:view:part` and `r:view:stock` |
+| `purchasing-report/` | `r:view:part`, `r:view:stock` and `r:view:purchase_order` |
+
+Without `r:view:purchase_order`, supplier fields are null and the `supplier` filter is refused, as for a user who may not view purchase orders. Starting a run and asking the assistant only need view scopes, as neither changes any data in InvenTree.
 
 | Request | Description |
 | --- | --- |
@@ -137,7 +147,7 @@ All paths are relative to `/plugin/ai-inventory-assistant/api/v1/`. Authenticate
 
 Lists accept `page` and `page_size` (up to 100), or `limit` (up to 500) and `offset`. The `analysis-runs`, `parts` and `assistant` endpoints require permission to view both parts and stock.
 
-`POST` accepts optional `horizon_days`, `history_days`, `forecast_method`, `lead_time_days` and `minimum_stock_threshold` values, which replace the settings for that run. The run is executed by the InvenTree background worker, so poll it until its status is `completed` or `failed`. If no worker is running, it is executed before the response is returned.
+`POST` accepts optional `horizon_days`, `history_days`, `forecast_method`, `lead_time_days` and `minimum_stock_threshold` values, which replace the settings for that run. The run is executed by the InvenTree background worker, so poll it until its status is `completed` or `failed`. If no worker is running, it is executed before the response is returned. A user can have one run in progress at a time: another is refused with status 409 until it has finished, or for 5 minutes if it does not finish.
 
 ### Reorder recommendations
 
@@ -298,7 +308,7 @@ If any parts need ordering, each member of the group is sent a notification with
 
 - Forecasts use a moving average, and do not account for trends or seasons.
 - The stockout forecast (`stockout_risk` and `days_until_stockout`) does not include incoming purchase orders or build orders. The reorder recommendations do, and assume that they arrive in time.
-- InvenTree 1.7.7 does not record supplier lead times, so the same lead time is used for every part.
+- InvenTree 1.7 does not record supplier lead times, so the same lead time is used for every part.
 - Supplier suggestions compare prices only, and not stock availability or delivery time. They do not suggest ordering more to reach a cheaper price break.
 - The default lead time is also used as the build time.
 - Open build orders are only counted for parts to build. They do not reduce the recommendation for a part to purchase.
@@ -306,7 +316,6 @@ If any parts need ordering, each member of the group is sent a notification with
 - A web server process is occupied while the assistant answers. With few processes, several simultaneous questions can make InvenTree slow.
 - The assistant has been tried with Ollama. The connections to OpenAI and Anthropic follow their documentation and are covered by tests, but have not been tried with a real account.
 - The web interface is in English only.
-- OAuth2 token access is untested.
 - Automatic purchasing is not implemented.
 
 ## Documentation
