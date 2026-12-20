@@ -69,7 +69,9 @@ export function makeContext(
       respond('post', url, undefined, body)
     )
   };
-  const tables = { renderTable: vi.fn((_props: unknown) => <div data-testid='table' />) };
+  const tables = {
+    renderTable: vi.fn((_props: unknown) => <div data-testid='table' />)
+  };
 
   const context = {
     api,
