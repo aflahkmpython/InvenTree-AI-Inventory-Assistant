@@ -1,5 +1,8 @@
+from datetime import timedelta
+
 from django.db.models import F, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.generics import ListAPIView, RetrieveAPIView
@@ -8,6 +11,7 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import models
 from .analysis import create_run, start_run
 from .assistant import AssistantUnavailable, LimitReached, answer, assistant_status
 from .permissions import (
@@ -28,6 +32,10 @@ from .serializers import (
     RunRequestSerializer,
     RunSerializer,
 )
+
+
+class Conflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
 
 
 class StatusView(APIView):
@@ -90,8 +98,15 @@ class AnalysisPagination(PageNumberPagination):
         return super().get_paginated_response(data)
 
 
+# After this time another run may be started, as the background worker may have stopped. As in the web interface.
+STALLED_AFTER = timedelta(minutes=5)
+
+
 class AnalysisRunsView(ListAPIView):
-    """List analysis runs (GET), or start a new one (POST)."""
+    """List analysis runs (GET), or start a new one (POST).
+
+    Each user may have a single run in progress, so that the background worker cannot be flooded.
+    """
 
     pagination_class = AnalysisPagination
     permission_classes = [InventoryAnalysisPermission]
@@ -106,6 +121,15 @@ class AnalysisRunsView(ListAPIView):
     def post(self, request):
         serializer = RunRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+
+        Run = models.InventoryAnalysisRun
+        in_progress = Run.objects.filter(
+            created_by=request.user,
+            status__in=[Run.Status.PENDING, Run.Status.RUNNING],
+            created_at__gt=timezone.now() - STALLED_AFTER,
+        )
+        if in_progress.exists():
+            raise Conflict("An analysis which you started is still in progress")
 
         run = create_run(self.plugin, request.user, serializer.validated_data)
         start_run(run)
@@ -198,10 +222,6 @@ class PartResultView(APIView):
         return Response(
             {"run": RunSerializer(result.run).data, "result": ResultSerializer(result, context=context).data}
         )
-
-
-class Conflict(APIException):
-    status_code = status.HTTP_409_CONFLICT
 
 
 class PurchasingReportView(APIView):
