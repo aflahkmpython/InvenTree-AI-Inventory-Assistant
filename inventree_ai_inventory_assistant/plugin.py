@@ -1,7 +1,7 @@
 from django.core.validators import MaxValueValidator, MinValueValidator
 
 from plugin import InvenTreePlugin
-from plugin.mixins import AppMixin, ScheduleMixin, SettingsMixin, UrlsMixin
+from plugin.mixins import AppMixin, ScheduleMixin, SettingsMixin, UrlsMixin, UserInterfaceMixin
 
 from . import __version__
 from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
@@ -9,7 +9,13 @@ from .limits import MAX_DAYS, MAX_STOCK_THRESHOLD
 DAYS_VALIDATOR = [int, MinValueValidator(1), MaxValueValidator(MAX_DAYS)]
 
 
-class AIInventoryAssistantPlugin(AppMixin, ScheduleMixin, SettingsMixin, UrlsMixin, InvenTreePlugin):
+# The address of the page in the web interface, which is /web/plugin/<slug>/<path>
+PAGE_PATH = "analysis"
+
+
+class AIInventoryAssistantPlugin(
+    AppMixin, ScheduleMixin, SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlugin
+):
     NAME = "AI Inventory Assistant"
     SLUG = "ai-inventory-assistant"
     TITLE = "InvenTree AI Inventory Assistant"
@@ -147,4 +153,64 @@ class AIInventoryAssistantPlugin(AppMixin, ScheduleMixin, SettingsMixin, UrlsMix
                 views.PurchasingReportView.as_view(),
                 name="purchasing-report",
             ),
+            path(
+                "api/v1/parts/<int:pk>/latest-result/",
+                views.PartResultView.as_view(),
+                name="part-latest-result",
+            ),
+        ]
+
+    def get_ui_features(self, feature_type, context, request, **kwargs):
+        """Return the additions to the web interface: none, unless the user may view parts and stock.
+
+        Supplier data is withheld by the API, so is not considered here.
+        """
+        from .inventory_service import can_view_inventory
+
+        if not can_view_inventory(request.user):
+            return []
+        return super().get_ui_features(feature_type, context, request, **kwargs)
+
+    def get_ui_dashboard_items(self, request, context, **kwargs):
+        return [
+            {
+                "key": "inventory-assistant",
+                "title": "Inventory Assistant",
+                "description": "Parts which need ordering or building, or are forecast to run out",
+                "icon": "ti:chart-line:outline",
+                "options": {"width": 4, "height": 3},
+                "source": self.plugin_static_file("Dashboard.js:renderDashboardItem"),
+            }
+        ]
+
+    def get_ui_panels(self, request, context, **kwargs):
+        if context.get("target_model") != "part" or not context.get("target_id"):
+            return []
+        return [
+            {
+                "key": "inventory-assistant",
+                "title": "Stock Forecast",
+                "description": "Latest forecast and recommendation for this part",
+                "icon": "ti:chart-line:outline",
+                "source": self.plugin_static_file("Panel.js:renderPanel"),
+            }
+        ]
+
+    def get_ui_routes(self, request, context, **kwargs):
+        return [
+            {
+                "key": "inventory-assistant",
+                "title": "AI Inventory Assistant",
+                "options": {"path": PAGE_PATH},
+                "source": self.plugin_static_file("Page.js:renderPage"),
+            }
+        ]
+
+    def get_ui_navigation_items(self, request, context, **kwargs):
+        return [
+            {
+                "key": "inventory-assistant",
+                "title": "Inventory Assistant",
+                "options": {"url": f"/plugin/{self.SLUG}/{PAGE_PATH}"},
+            }
         ]

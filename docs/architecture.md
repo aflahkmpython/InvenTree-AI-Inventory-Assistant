@@ -2,7 +2,7 @@
 
 | Module | Purpose |
 | --- | --- |
-| `plugin.py` | Plugin metadata, settings and URLs |
+| `plugin.py` | Plugin metadata, settings, URLs, and what is added to the web interface |
 | `views.py`, `serializers.py`, `permissions.py` | API |
 | `analysis.py` | Creates and executes runs, and sends notifications |
 | `tasks.py` | Entry points for the background worker |
@@ -12,6 +12,8 @@
 | `reports.py` | Grouping and totals of purchasing reports. Does not depend on InvenTree or Django |
 | `renderers.py` | CSV output of purchasing reports |
 | `models.py` | `InventoryAnalysisRun`, and an `InventoryAnalysisResult` for each part |
+| `frontend/` | Source of the web interface |
+| `static/` | The built web interface. Not stored in git |
 
 ## Life of a run
 
@@ -27,6 +29,24 @@ The plugin registers one task with InvenTree's `ScheduleMixin`, which is always 
 A run is due if the last scheduled run was started at least 1 day (daily) or 7 days (weekly) earlier, by date. Failed runs are not counted, so are repeated the next day.
 
 Scheduled runs have no user (`created_by` is null). They analyse all stock, and are visible to every user who may view parts and stock. When one completes with parts that need ordering, the members of the chosen group are notified. Members who are inactive, or who may not open the purchasing report, are skipped.
+
+## Web interface
+
+The plugin uses InvenTree's `UserInterfaceMixin` to add a dashboard item, a page, a tab in the header which opens it, and a panel for parts. Each is a JavaScript module with a function which InvenTree calls:
+
+| Module | Function | Shown |
+| --- | --- | --- |
+| `Dashboard.tsx` | `renderDashboardItem` | Dashboard item |
+| `Page.tsx` | `renderPage` | Page, at `/web/plugin/ai-inventory-assistant/analysis` |
+| `Panel.tsx` | `renderPanel` | Panel on the page of a part |
+
+They use the API of the plugin, with the session of the user. React and Mantine are provided by InvenTree, and not included in the modules, so the theme and dark mode of InvenTree apply. The table is InvenTree's own.
+
+**Permissions** are checked on the server. `get_ui_features` returns nothing to users who may not view parts and stock. Supplier data is withheld by the API, and `can_view_suppliers` from `status/` is only used to leave out the empty columns and the purchasing report.
+
+**Progress.** While a run is pending or running, its status is requested every 2 seconds. A run has no percentage, as its results are stored all at once when it completes. After 5 minutes the user is told to check the background worker, and can start another run.
+
+**Forecast chart.** The line is the current stock less the average daily usage for each day of the horizon. As with `stockout_risk`, it does not include incoming stock.
 
 ## How values are calculated
 
@@ -139,5 +159,6 @@ In CSV output, text which a spreadsheet would treat as a formula is prefixed wit
 ## InvenTree constraints
 
 - The URL patterns are provided by the `urlpatterns` property, and not by `setup_urls()`. InvenTree calls `setup_urls()` before the plugin is registered as a Django app, when its models cannot yet be imported.
+- InvenTree does not pass the query string of the page to tables in plugins. The page reads it itself, so that the counts on the dashboard can link to filtered results.
 - InvenTree re-creates the model classes when it reloads plugins, so they are accessed as `models.InventoryAnalysisRun`.
 - Every model must be registered in `admin.py`, otherwise reloading fails.

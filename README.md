@@ -10,6 +10,10 @@ An *analysis run* takes a snapshot of every active, non-virtual part:
 - **Supplier suggestion**: which supplier to purchase each part from, and what it is expected to cost.
 - **Purchasing report**: the parts to order now, grouped by supplier with totals, as JSON or CSV. Analysis can be scheduled, and a group notified when parts need ordering.
 
+The results are shown in the InvenTree web interface: on the dashboard, on a page of their own, and on the page of each part. Everything is also available through an API.
+
+![The AI Inventory Assistant page, with a table of results](https://raw.githubusercontent.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/main/docs/images/page.png)
+
 Forecasts are a moving average. No machine learning model or external service is used, and no data leaves your InvenTree server. The plugin never modifies stock or parts, and never creates or modifies purchase orders or build orders.
 
 ## Install
@@ -30,7 +34,35 @@ The plugin must then be activated and its database tables created: follow the [i
 
 ## Getting started
 
-Using an InvenTree API token:
+1. Turn on **Forecasting enabled** in the settings of the plugin.
+2. On the InvenTree dashboard, open the menu at the top right, select **Add Widget**, and add **Inventory Assistant**.
+3. Select **Run analysis now**. The analysis runs in the background worker, and the counts are updated when it finishes.
+
+## Web interface
+
+**Dashboard item.** The date and status of the latest run, and how many parts need ordering, need building, or are at risk of running out. Select a count to see those parts. InvenTree first shows a newly added item very small: reload the dashboard to give it its normal size.
+
+<img src="https://raw.githubusercontent.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/main/docs/images/dashboard.png" alt="The Inventory Assistant dashboard item" width="480">
+
+**Inventory Assistant page**, opened from the tab in the header. The results table can be searched, sorted, and filtered by parts which need ordering or building, stockout risk, and supplier. Select a row to see a chart of forecast stock for that part. The **Purchasing report** tab lists the parts to order from each supplier, with totals, and can be downloaded as CSV.
+
+![The purchasing report, grouped by supplier](https://raw.githubusercontent.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/main/docs/images/report.png)
+
+**Stock Forecast panel**, on the page of each part: its latest forecast, recommendation and suggested supplier.
+
+![The Stock Forecast panel on the page of a part](https://raw.githubusercontent.com/aflahkmpython/InvenTree-AI-Inventory-Assistant/main/docs/images/part.png)
+
+What is shown depends on the permissions of the user:
+
+| Permission to view | Shown |
+| --- | --- |
+| Parts and stock | Everything except suppliers, prices and the purchasing report |
+| Parts, stock and purchase orders | Everything |
+| Otherwise | Nothing |
+
+## Using the API
+
+With an InvenTree API token:
 
 ```sh
 API=https://inventree.example.com/plugin/ai-inventory-assistant/api/v1
@@ -45,15 +77,16 @@ All paths are relative to `/plugin/ai-inventory-assistant/api/v1/`. Authenticate
 
 | Request | Description |
 | --- | --- |
-| `GET status/` | Plugin version and state |
+| `GET status/` | Plugin version and state, and whether you can view supplier data |
 | `GET config/` | Current analysis settings |
-| `GET analysis-runs/` | Your runs and all scheduled runs, newest first. Staff see the runs of all users |
+| `GET analysis-runs/` | Your runs and all scheduled runs, newest first. Staff see the runs of all users. Filter with `status` |
 | `POST analysis-runs/` | Start a run |
 | `GET analysis-runs/<id>/` | Status and summary of a run |
-| `GET analysis-runs/<id>/results/` | Result for each part: those which need ordering first, then those which need building, then the soonest stockout. Filter with `needs_ordering`, `recommended_action` (`purchase` or `build`), `supplier` (the ID of the suggested supplier), `low_stock` and `stockout_risk` |
+| `GET analysis-runs/<id>/results/` | Result for each part: those which need ordering first, then those which need building, then the soonest stockout. Filter with `needs_ordering`, `needs_building`, `recommended_action` (`purchase` or `build`), `supplier` (the ID of the suggested supplier), `low_stock` and `stockout_risk`. Use `search` to find a part by name or IPN, and `ordering` to sort by `part_name`, `in_stock`, `minimum_stock`, `average_daily_usage`, `days_until_stockout`, `recommended_order_quantity` or `order_by_date`, with a `-` before it for descending order |
 | `GET analysis-runs/<id>/purchasing-report/` | [Purchasing report](#purchasing-report) of a run. Add `?format=csv` to download it as CSV |
+| `GET parts/<part id>/latest-result/` | The most recent `result` for a part, and the `run` it is from. Both are null if the part has not been analysed |
 
-Lists accept `page` and `page_size` (up to 100). The `analysis-runs` endpoints require permission to view both parts and stock.
+Lists accept `page` and `page_size` (up to 100), or `limit` (up to 500) and `offset`. The `analysis-runs` and `parts` endpoints require permission to view both parts and stock.
 
 `POST` accepts optional `horizon_days`, `history_days`, `forecast_method`, `lead_time_days` and `minimum_stock_threshold` values, which replace the settings for that run. The run is executed by the InvenTree background worker, so poll it until its status is `completed` or `failed`. If no worker is running, it is executed before the response is returned.
 
@@ -194,6 +227,7 @@ If any parts need ordering, each member of the group is sent a notification with
 - Supplier suggestions compare prices only, and not stock availability or delivery time. They do not suggest ordering more to reach a cheaper price break.
 - The default lead time is also used as the build time.
 - Open build orders are only counted for parts to build. They do not reduce the recommendation for a part to purchase.
+- The web interface is in English only.
 - OAuth2 token access is untested.
 - Automatic purchasing is not implemented.
 

@@ -1,13 +1,14 @@
-from django.db.models import F
+from django.db.models import F, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.generics import ListAPIView, RetrieveAPIView
-from rest_framework.pagination import PageNumberPagination
+from rest_framework.pagination import LimitOffsetPagination, PageNumberPagination
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import models
 from .analysis import create_run, start_run
 from .inventory_service import exchange_rates, local_date
 from .permissions import (
@@ -22,6 +23,7 @@ from .serializers import (
     PurchasingReportSerializer,
     ResultFilterSerializer,
     ResultSerializer,
+    RunFilterSerializer,
     RunRequestSerializer,
     RunSerializer,
 )
@@ -32,7 +34,15 @@ class StatusView(APIView):
     plugin = None
 
     def get(self, request):
-        return Response({"slug": self.plugin.SLUG, "version": self.plugin.VERSION, "state": "operational"})
+        return Response(
+            {
+                "slug": self.plugin.SLUG,
+                "version": self.plugin.VERSION,
+                "state": "operational",
+                # Whether supplier data is provided to this user
+                "can_view_suppliers": SupplierPermission().has_permission(request, self),
+            }
+        )
 
 
 class ConfigView(APIView):
@@ -54,10 +64,29 @@ class ConfigView(APIView):
         return Response({key.lower(): self.plugin.get_setting(key) for key in keys})
 
 
+class OffsetPagination(LimitOffsetPagination):
+    default_limit = 50
+    # The largest page which can be selected in the tables of the web interface
+    max_limit = 500
+
+
 class AnalysisPagination(PageNumberPagination):
+    """Accepts 'page' and 'page_size', or 'limit' and 'offset' as used by the InvenTree web interface."""
+
     page_size = 50
     page_size_query_param = "page_size"
     max_page_size = 100
+
+    def paginate_queryset(self, queryset, request, view=None):
+        self.by_offset = OffsetPagination() if "limit" in request.query_params else None
+        if self.by_offset:
+            return self.by_offset.paginate_queryset(queryset, request, view)
+        return super().paginate_queryset(queryset, request, view)
+
+    def get_paginated_response(self, data):
+        if self.by_offset:
+            return self.by_offset.get_paginated_response(data)
+        return super().get_paginated_response(data)
 
 
 class AnalysisRunsView(ListAPIView):
@@ -69,7 +98,9 @@ class AnalysisRunsView(ListAPIView):
     plugin = None
 
     def get_queryset(self):
-        return analysis_runs_for_user(self.request.user)
+        filters = RunFilterSerializer(data=self.request.query_params.dict())
+        filters.is_valid(raise_exception=True)
+        return analysis_runs_for_user(self.request.user).filter(**filters.validated_data)
 
     def post(self, request):
         serializer = RunRequestSerializer(data=request.data)
@@ -97,6 +128,16 @@ class AnalysisResultsView(ListAPIView):
     pagination_class = AnalysisPagination
     permission_classes = [InventoryAnalysisPermission]
     serializer_class = ResultSerializer
+    # Supplier fields are not included, as the order would disclose them
+    ordering_fields = (
+        "part_name",
+        "in_stock",
+        "minimum_stock",
+        "average_daily_usage",
+        "days_until_stockout",
+        "recommended_order_quantity",
+        "order_by_date",
+    )
 
     def can_view_suppliers(self):
         return SupplierPermission().has_permission(self.request, self)
@@ -116,13 +157,51 @@ class AnalysisResultsView(ListAPIView):
                 raise PermissionDenied("Permission to view purchase orders is required")
             selected["suggested_supplier_id"] = selected.pop("supplier")
 
-        return run.results.filter(**selected).order_by(
+        results = run.results.filter(**selected)
+        if search := self.request.query_params.get("search", "").strip():
+            results = results.filter(Q(part_name__icontains=search) | Q(part_ipn__icontains=search))
+
+        return results.order_by(
+            *self.get_ordering(),
             F("needs_ordering").desc(nulls_last=True),
             F("needs_building").desc(nulls_last=True),
             F("days_until_stockout").asc(nulls_last=True),
             "-low_stock",
             "part_name",
             "pk",
+        )
+
+
+    def get_ordering(self):
+        """Return the requested order, if any. As in InvenTree, other values are ignored."""
+        ordering = self.request.query_params.get("ordering", "")
+        field = ordering.removeprefix("-")
+        if field not in self.ordering_fields:
+            return []
+        if ordering.startswith("-"):
+            return [F(field).desc(nulls_last=True)]
+        return [F(field).asc(nulls_last=True)]
+
+
+class PartResultView(APIView):
+    """The most recent result for a part, with its run. Both are null if it has not been analysed."""
+
+    permission_classes = [InventoryAnalysisPermission]
+
+    def get(self, request, pk):
+        runs = analysis_runs_for_user(request.user).filter(status=models.InventoryAnalysisRun.Status.COMPLETED)
+        result = (
+            models.InventoryAnalysisResult.objects.filter(part_id=pk, run__in=runs.order_by())
+            .select_related("run")
+            .order_by("-run__created_at", "-run_id")
+            .first()
+        )
+        if result is None:
+            return Response({"run": None, "result": None})
+
+        context = {"show_suppliers": SupplierPermission().has_permission(request, self)}
+        return Response(
+            {"run": RunSerializer(result.run).data, "result": ResultSerializer(result, context=context).data}
         )
 
 
