@@ -7,6 +7,7 @@ from functools import cache
 from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import F, Q, Sum
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.utils import timezone
 
 from djmoney.contrib.exchange.exceptions import MissingRate
@@ -90,21 +91,24 @@ def stock_by_part(items):
     return {row["part_id"]: row["total"] for row in rows}
 
 
-def used_quantity(event_type, changes, additional_data):
-    """Return the quantity used by a single audit log entry."""
-    deltas = (additional_data or {}).get("deltas") or {}
+def used_quantity(event_type, removed, delta, change):
+    """Return the quantity used by a single audit log entry.
 
+    Arguments:
+        event_type: The stock history code of the entry
+        removed: The 'removed' delta, which is recorded when stock is removed
+        delta: The 'quantity' delta, which is recorded by the other events
+        change: The recorded change of the 'quantity' field, as [old, new]
+    """
     if event_type == StockHistoryCode.STOCK_REMOVE:
-        # Here 'quantity' is the quantity remaining, not the quantity removed
-        value = deltas.get("removed")
+        # Here the 'quantity' delta is the quantity remaining, not the quantity removed
+        value = removed
+    elif delta is not None:
+        value = delta
     else:
-        value = deltas.get("quantity")
-
-        if value is None:
-            # The audit log omits a delta which is also recorded as a field change,
-            # as is the case when the used stock was split from a larger item
-            change = (changes or {}).get("quantity") or [None]
-            value = change[-1]
+        # The audit log omits a delta which is also recorded as a field change,
+        # as is the case when the used stock was split from a larger item
+        value = change[-1] if isinstance(change, list) and change else None
 
     try:
         quantity = Decimal(str(value))
@@ -247,14 +251,20 @@ def usage_by_day(since, until):
             timestamp__gte=since,
             timestamp__lte=until,
         )
+        # Only the values which are used, rather than all of the recorded changes and data: decoding
+        # those took most of the time of an analysis. The deltas are text, which needs no decoding.
+        .annotate(
+            removed=KeyTextTransform("removed", KeyTransform("deltas", "additional_data")),
+            delta=KeyTextTransform("quantity", KeyTransform("deltas", "additional_data")),
+        )
         .order_by()
-        .values_list("parent_object_pk", "timestamp", "event_type", "changes", "additional_data")
+        .values_list("parent_object_pk", "timestamp", "event_type", "removed", "delta", "changes__quantity")
     )
 
     usage = defaultdict(lambda: defaultdict(Decimal))
 
-    for part_pk, timestamp, event_type, changes, additional_data in entries.iterator(chunk_size=2000):
-        quantity = used_quantity(event_type, changes, additional_data)
+    for part_pk, timestamp, event_type, removed, delta, change in entries.iterator(chunk_size=10000):
+        quantity = used_quantity(event_type, removed, delta, change)
         usage[(until - timestamp).days][int(part_pk)] += quantity
 
     return dict(usage)

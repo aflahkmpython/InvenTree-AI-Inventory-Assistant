@@ -94,6 +94,10 @@ class InventoryAnalysisResult(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["run", "part_id"], name="ai_inventory_unique_run_part"),
         ]
+        indexes = [
+            # The latest result of a part, which is looked up across all runs
+            models.Index(fields=["part_id", "run"], name="ai_inventory_part_run"),
+        ]
 
     def __str__(self):
         return f"{self.part_name} (run {self.run_id})"
