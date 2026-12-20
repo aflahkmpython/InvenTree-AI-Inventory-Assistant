@@ -30,8 +30,22 @@ jobs:
             echo "::error::Tag is $TAG, but the package version requires v$version"
             exit 1
           fi
+      # Versions before 0.6.0 have no web interface
+      - uses: actions/setup-node@v4
+        if: hashFiles('frontend/package.json') != ''
+        with:
+          node-version: '24'
+      - name: Build the web interface
+        if: hashFiles('frontend/package.json') != ''
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
       - run: python -m pip install build twine
       - run: python -m build
+      - name: Check that the web interface is in the packages
+        if: hashFiles('frontend/package.json') != ''
+        run: python .github/check_dist.py
       - run: python -m twine check --strict dist/*
       - uses: actions/upload-artifact@v4
         with:

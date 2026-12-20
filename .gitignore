@@ -5,3 +5,8 @@ build/
 dist/
 .pytest_cache/
 .venv/
+
+# The web interface is built from frontend/ when the package is built
+node_modules/
+*.tsbuildinfo
+inventree_ai_inventory_assistant/static/

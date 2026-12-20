@@ -24,6 +24,10 @@ class RunSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class RunFilterSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=models.InventoryAnalysisRun.Status.choices, required=False)
+
+
 class RunRequestSerializer(serializers.Serializer):
     """Optional values which replace the plugin settings for a single run."""
 
@@ -97,6 +101,7 @@ class ResultFilterSerializer(serializers.Serializer):
     low_stock = serializers.BooleanField(required=False, allow_null=True, default=None)
     stockout_risk = serializers.BooleanField(required=False, allow_null=True, default=None)
     needs_ordering = serializers.BooleanField(required=False, allow_null=True, default=None)
+    needs_building = serializers.BooleanField(required=False, allow_null=True, default=None)
     recommended_action = serializers.ChoiceField(
         choices=models.InventoryAnalysisResult.Action.choices, required=False
     )

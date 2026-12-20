@@ -18,6 +18,23 @@ cd src/backend/InvenTree
 python manage.py test inventree_ai_inventory_assistant.tests
 ```
 
+## Web interface
+
+The web interface is in `frontend/`, and is written in TypeScript with React and [Mantine](https://mantine.dev). It needs Node.js 22 or later:
+
+```sh
+cd frontend
+npm ci
+npm run lint
+npm run build
+```
+
+This writes to `inventree_ai_inventory_assistant/static/`, which is not stored in git but is included in the Python packages. Then run `invoke static` in the InvenTree environment, and reload the page.
+
+Build the web interface before building the Python packages. `python .github/check_dist.py` checks that the packages in `dist/` include it. The release workflow does both.
+
+`@inventreedb/ui` should have the version which is used by the oldest supported version of InvenTree.
+
 ## Migrations
 
 `manage.py makemigrations` does not load plugins. Run it from `python manage.py shell` instead, with the variables above:

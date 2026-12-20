@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+- Added screens to the InvenTree web interface, which require **Enable interface integration** to be turned on in the InvenTree plugin settings:
+  - A dashboard item with the latest run, the number of parts which need ordering, need building or are at risk of running out, and a button to run an analysis.
+  - An "Inventory Assistant" page with a table of results, a chart of forecast stock for each part, and the purchasing report with a CSV download.
+  - A "Stock Forecast" panel on the page of each part.
+- Nothing is shown to users who may not view parts and stock. Suppliers, prices and the purchasing report are only shown to users who may view purchase orders.
+- Added `parts/<part id>/latest-result/` to the API, with the most recent result for a part.
+- Added `search`, `ordering` and `needs_building` for results, `status` for runs, and `limit` and `offset` for both. `status/` now includes `can_view_suppliers`.
+
+There is no database migration. After upgrading, run `invoke static` to install the files of the web interface, and restart the server.
+
 ## 0.5.1
 
 - The package now includes its author, keywords and project links, and the links to the documentation work on PyPI.
