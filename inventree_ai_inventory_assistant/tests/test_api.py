@@ -451,6 +451,35 @@ class PluginAPITest(PluginTestCase):
         self.assertEqual(run["status"], "pending")
         self.assertEqual(task.call_args.args, (analysis.TASK_NAME, run["id"]))
 
+    def test_one_run_in_progress(self):
+        """A user cannot start another run before the last one has finished, unless it has stalled."""
+        Run = models.InventoryAnalysisRun
+        with (
+            mock.patch("InvenTree.status.is_worker_running", return_value=True),
+            mock.patch("django_q.tasks.AsyncTask"),
+        ):
+            pending = self.post(RUNS, {}).data
+            response = self.post(RUNS, {}, expected_code=409)
+            self.assertIn("still in progress", str(response.data["detail"]))
+
+            # Other users, and scheduled runs, are not affected
+            other = self.other_user()
+            other.groups.add(self.group)
+            self.client.force_login(other)
+            self.post(RUNS, {})
+            self.client.force_login(self.user)
+            Run.objects.filter(created_by=other).update(created_by=None)
+
+            Run.objects.filter(pk=pending["id"]).update(status="running")
+            self.post(RUNS, {}, expected_code=409)
+
+            Run.objects.filter(pk=pending["id"]).update(created_at=timezone.now() - timedelta(minutes=6))
+            self.assertEqual(self.post(RUNS, {}).data["status"], "pending")
+
+        # Finished runs are not in progress
+        Run.objects.filter(created_by=self.user).update(status="failed")
+        self.assertEqual(self.post(RUNS, {}).data["status"], "completed")
+
     def test_options(self):
         data = self.options(RUNS, expected_code=200).data
         self.assertIn("name", data)

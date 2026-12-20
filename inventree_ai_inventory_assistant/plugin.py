@@ -24,7 +24,7 @@ class AIInventoryAssistantPlugin(
     VERSION = __version__
     AUTHOR = "Aflah KM"
     LICENSE = "MIT"
-    MIN_VERSION = "1.7.7"
+    MIN_VERSION = "1.7.0"
     WEBSITE = "https://github.com/aflahkmpython/InvenTree-AI-Inventory-Assistant"
     SCHEDULED_TASKS = {
         # Settings are checked by the task itself: see start_scheduled_run()
@@ -130,44 +130,36 @@ class AIInventoryAssistantPlugin(
 
         from django.urls import path
 
+        from InvenTree.permissions import auth_exempt
+
         from . import views
 
+        def api(route, view, name):
+            """An endpoint which is authenticated by the API, as are those of InvenTree under /api/.
+
+            Otherwise InvenTree only accepts a login session or an API token for /plugin/ URLs, and
+            rejects OAuth2 tokens before their scopes are checked. Every view rejects anonymous users.
+            """
+            return path(route, auth_exempt(view), name=name)
+
         return [
-            path("api/v1/status/", views.StatusView.as_view(plugin=self), name="status"),
-            path("api/v1/config/", views.ConfigView.as_view(plugin=self), name="config"),
-            path(
-                "api/v1/analysis-runs/",
-                views.AnalysisRunsView.as_view(plugin=self),
-                name="analysis-runs",
-            ),
-            path(
-                "api/v1/analysis-runs/<int:pk>/",
-                views.AnalysisRunView.as_view(),
-                name="analysis-run",
-            ),
-            path(
+            api("api/v1/status/", views.StatusView.as_view(plugin=self), "status"),
+            api("api/v1/config/", views.ConfigView.as_view(plugin=self), "config"),
+            api("api/v1/analysis-runs/", views.AnalysisRunsView.as_view(plugin=self), "analysis-runs"),
+            api("api/v1/analysis-runs/<int:pk>/", views.AnalysisRunView.as_view(), "analysis-run"),
+            api(
                 "api/v1/analysis-runs/<int:pk>/results/",
                 views.AnalysisResultsView.as_view(),
-                name="analysis-results",
+                "analysis-results",
             ),
-            path(
+            api(
                 "api/v1/analysis-runs/<int:pk>/purchasing-report/",
                 views.PurchasingReportView.as_view(),
-                name="purchasing-report",
+                "purchasing-report",
             ),
-            path(
-                "api/v1/parts/<int:pk>/latest-result/",
-                views.PartResultView.as_view(),
-                name="part-latest-result",
-            ),
-            path(
-                "api/v1/assistant/", views.AssistantView.as_view(plugin=self), name="assistant"
-            ),
-            path(
-                "api/v1/assistant/chat/",
-                views.AssistantChatView.as_view(plugin=self),
-                name="assistant-chat",
-            ),
+            api("api/v1/parts/<int:pk>/latest-result/", views.PartResultView.as_view(), "part-latest-result"),
+            api("api/v1/assistant/", views.AssistantView.as_view(plugin=self), "assistant"),
+            api("api/v1/assistant/chat/", views.AssistantChatView.as_view(plugin=self), "assistant-chat"),
         ]
 
     def get_ui_features(self, feature_type, context, request, **kwargs):

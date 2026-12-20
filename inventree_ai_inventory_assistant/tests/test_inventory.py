@@ -107,18 +107,38 @@ class InventoryServiceTest(InvenTreeTestCase):
 
     def test_used_quantity(self):
         consumed, removed = 57, 12
-        for event, changes, data, expected in [
+        for event, removed_delta, delta, change, expected in [
             # Newly split stock: the quantity is recorded as a field change only
-            (consumed, {"quantity": [None, "7.5"]}, {"deltas": {}}, Decimal("7.5")),
-            (consumed, None, {"deltas": {"quantity": 3}}, 3),
-            # 'quantity' is the quantity which remains
-            (removed, {"quantity": ["10", "4"]}, {"deltas": {"removed": 6.0}}, 6),
-            (removed, {"quantity": ["10", "4"]}, None, 0),
-            (removed, None, {"deltas": {"removed": "invalid"}}, 0),
-            (removed, None, {"deltas": {"removed": "NaN"}}, 0),
+            (consumed, None, None, [None, "7.5"], Decimal("7.5")),
+            (consumed, None, 3, None, 3),
+            (consumed, None, None, None, 0),
+            # Not a list of [old, new]
+            (consumed, None, None, "75", 0),
+            (consumed, None, None, [], 0),
+            # The 'quantity' delta is the quantity which remains
+            (removed, 6.0, 4, ["10", "4"], 6),
+            (removed, None, 4, ["10", "4"], 0),
+            (removed, "invalid", None, None, 0),
+            (removed, "NaN", None, None, 0),
+            (removed, -2, None, None, 0),
+            (removed, {"nested": 1}, None, None, 0),
         ]:
-            with self.subTest(event=event, changes=changes, data=data):
-                self.assertEqual(service.used_quantity(event, changes, data), expected)
+            with self.subTest(event=event, removed=removed_delta, delta=delta, change=change):
+                self.assertEqual(service.used_quantity(event, removed_delta, delta, change), expected)
+
+    def test_unexpected_audit_data(self):
+        """Entries which were not recorded as expected count as no usage, but do not fail."""
+        self.item.take_stock(5, self.user)
+        entry = AuditLogEntry.objects.latest("pk")
+        for changes, data in [
+            (None, None),
+            ({"quantity": "95"}, {"deltas": "removed"}),
+            ({"quantity": None}, {"deltas": {"removed": None}}),
+            ([1, 2], [1, 2]),
+        ]:
+            with self.subTest(changes=changes, data=data):
+                AuditLogEntry.objects.filter(pk=entry.pk).update(changes=changes, additional_data=data)
+                self.assertEqual(self.usage(), 0)
 
     def add_supplier_part(self, part=None, sku="SKU", **kwargs):
         supplier, _ = Company.objects.get_or_create(name="Supplier", is_supplier=True)
