@@ -84,10 +84,10 @@ In the settings of the plugin, choose the **Assistant provider**, complete the s
 | Provider | Steps | Default model |
 | --- | --- | --- |
 | Ollama | Install [Ollama](https://ollama.com) and run `ollama pull llama3.2:3b`. Enter the **Ollama address** as seen from the InvenTree server: if InvenTree runs in Docker and Ollama on the same computer, this is usually `http://host.docker.internal:11434` | `llama3.2:3b` |
-| OpenAI | Enter the **OpenAI API key** | `gpt-6.2-sol` |
-| Anthropic | Enter the **Anthropic API key** | `claude-opus-5-5` |
+| OpenAI | Enter the **OpenAI API key** | `gpt-6-luna` |
+| Anthropic | Enter the **Anthropic API key** | `claude-haiku-5-5` |
 
-To use another model, enter its name as the **Assistant model**. It must support tools (function calling). Clear this setting if you change the provider.
+The default models are small and inexpensive. To use another model, such as a larger one for better answers, enter its name as the **Assistant model**. It must support tools (function calling). Clear this setting if you change the provider.
 
 ### Privacy
 

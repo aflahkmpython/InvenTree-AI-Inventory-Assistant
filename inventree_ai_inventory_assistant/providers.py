@@ -233,7 +233,7 @@ class Provider:
 class AnthropicProvider(Provider):
     name = "anthropic"
     label = "Anthropic"
-    default_model = "claude-opus-5-5"
+    default_model = "claude-haiku-5-5"
 
     def __init__(self, model="", api_key="", url=ANTHROPIC_URL):
         super().__init__(model, api_key, url)
@@ -305,7 +305,7 @@ class OpenAIProvider(Provider):
 
     name = "openai"
     label = "OpenAI"
-    default_model = "gpt-6.2-sol"
+    default_model = "gpt-6-luna"
 
     def __init__(self, model="", api_key="", url=OPENAI_URL):
         super().__init__(model, api_key, url)

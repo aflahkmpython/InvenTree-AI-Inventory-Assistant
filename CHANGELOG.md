@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- Changed the default models of the assistant to smaller, less expensive ones: `claude-haiku-5-5` (previously `claude-opus-5-5`) for Anthropic, and `gpt-6-luna` (previously `gpt-6.2-sol`) for OpenAI. This applies if **Assistant model** is empty. To keep using the previous model, enter its name there.
+
+There is no database migration.
+
 ## 0.7.0
 
 - Added an assistant, which answers questions such as "What should I order this week?" from the results of this plugin. It is a tab on the Inventory Assistant page, and is **off by default**.
